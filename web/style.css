@@ -118,6 +118,22 @@ aside {
   height: 36px;
   width: 36px;
 }
+.brand > span {
+  display: flex;
+  align-items: center;
+  gap: 4px 7px;
+  flex-wrap: wrap;
+}
+.version {
+  font-size: 11px;
+  font-weight: 550;
+  line-height: 1.6;
+  letter-spacing: 0;
+  color: #666d86;
+  background: #f1f3f8;
+  border-radius: 5px;
+  padding: 1px 4px;
+}
 .nav-title {
   font-size: 12px;
   font-weight: 500;
@@ -327,7 +343,7 @@ h2 {
 .diagram {
   position: relative;
   display: grid;
-  gap: 18px;
+  grid-template-columns: minmax(0, 1fr);
 }
 .pair {
   position: relative;
@@ -336,7 +352,6 @@ h2 {
   background: none !important;
   width: 100%;
   min-width: 0;
-  height: 72px;
   padding: 0;
   border: 0;
   outline-offset: 5px;
@@ -385,6 +400,29 @@ h2 {
   color: #83899c;
   font-weight: 400;
   line-height: 1.5;
+}
+.session-label {
+  flex: 1;
+}
+.session-label .model-line {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  font-weight: 500;
+  color: #535b74;
+}
+.model-line span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.model-line .effort {
+  flex: none;
+  max-width: 58%;
+  font-size: 11px;
+  padding: 0 5px;
+  color: #6043bb;
+  background: #f1efff;
+  border-radius: 5px;
 }
 .access-badge {
   color: #92540b;
@@ -942,8 +980,22 @@ select + .hint {
     padding: 0 13px;
     gap: 10px;
   }
+  .source .project {
+    width: 34px;
+    height: 34px;
+  }
   .target .led {
     font-size: 11px;
+  }
+  aside .brand > span {
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 4px;
+  }
+  aside .version {
+    background: none;
+    padding: 0;
+    line-height: 1;
   }
 }
 @media (max-width: 995px) {
@@ -1059,11 +1111,7 @@ select + .hint {
     font-size: 12px;
     margin-bottom: 12px;
   }
-  .diagram {
-    gap: 12px;
-  }
   .pair {
-    height: 62px;
     gap: 2px;
   }
   .node {
@@ -1080,6 +1128,15 @@ select + .hint {
   }
   .node-body small {
     font-size: 11px;
+  }
+  .session-label .model-line {
+    gap: 2px 5px;
+    flex-wrap: wrap;
+  }
+  .model-line .effort {
+    max-width: 100%;
+    padding: 0 4px;
+    font-size: 10.5px;
   }
   .avatar,
   .project {

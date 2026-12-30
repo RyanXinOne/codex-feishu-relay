@@ -1,5 +1,13 @@
 # Relay 版本记录
 
+## 1.0.0-rc.4
+
+- 管理页左上角显示正在运行的 Relay 版本号。
+- 连接图、列表和绑定详情按 Codex 会话显示模型与思考强度。管理页自动刷新，读取配置不会占用或唤醒会话。桌面端尚未保存的变更可能稍后才显示。
+- 本次公开发布也包含 rc.3 的附件支持。当前消息、增量前文和 `relay_history` 均可传图，视频和文件由 Codex 按引用按需下载。
+
+下载 **`Relay-1.0.0-rc.4.zip`** 获取已构建的管理页。解压后进入 `Relay` 目录，执行 `npm ci --omit=dev --ignore-scripts`。新用户请按[安装指南](https://github.com/RyanXinOne/codex-feishu-relay/blob/v1.0.0-rc.4/README.md)接入。从 rc.2 升级时请重启服务并重载桌面 MCP，已有绑定和推荐的五项飞书权限可继续使用。详见[升级指南](https://github.com/RyanXinOne/codex-feishu-relay/blob/v1.0.0-rc.4/docs/upgrading.md)。
+
 ## 1.0.0-rc.3
 
 - 当前 @、增量前文和 `relay_history` 支持图片。独立运行和 Steer 直接传图，桌面端 Queue 通过 `relay_context` 取图。

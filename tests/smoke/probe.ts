@@ -12,6 +12,7 @@ import { setTimeout as wait } from 'node:timers/promises'
 import WebSocket from 'ws'
 import sharp from 'sharp'
 import { Rpc, options, checkTools, turn, runner, mcpPath } from '../../src/codex/runtime.ts'
+import { SessionModels } from '../../src/codex/models.ts'
 import { clientToml, desktopToml } from '../../src/codex/config.ts'
 import { testApp as createApp } from '../fixtures.ts'
 import { demoBots, envelope, type WireMessage, Demo } from '../fixtures.ts'
@@ -254,6 +255,7 @@ writeFileSync(
   join(home, 'config.toml'),
   `
 model = "gpt-5"
+model_reasoning_effort = "high"
 model_provider = "fixture"
 [model_providers.fixture]
 name = "Local test stream"
@@ -272,6 +274,15 @@ await new Promise<void>((r) => tmp.close(() => r()))
 const app = createApp({ dir: home, port })
 app.server.listen(port, '127.0.0.1')
 const env = { PATH: process.env.PATH, HOME: home, CODEX_HOME: home, RELAY_CODEX_BIN: binary }
+async function checkModel(readerEnv: NodeJS.ProcessEnv, id: string, reasoningEffort: string) {
+  const models = new SessionModels(() => new Rpc(readerEnv))
+  try {
+    assert.deepEqual((await models.read([id])).get(id), { model: 'gpt-5', reasoningEffort })
+    console.log('Separate thread/read reported model and effort without taking over the session')
+  } finally {
+    models.close()
+  }
+}
 let rpc = new Rpc(env)
 try {
   const link = app.bridge.store.links()[0]
@@ -305,6 +316,7 @@ try {
   assert.equal(initial, 'offline response 1')
   console.log('Local SSE turn/start + turn/completed OK')
   await wait(300)
+  await checkModel(env, result.thread.id, 'high')
   rpc.close()
   await once(rpc.child!, 'exit')
   rpc = new Rpc(env)
@@ -838,8 +850,13 @@ try {
       assert.equal(desktopMode.approvalsReviewer, 'user')
       assert.equal(desktopMode.approvalPolicy, 'on-request')
       await checkTools(rpc, threadId)
-      await rpc.call('turn/start', { threadId, input: [{ type: 'text', text: '仅供本机用户的工作' }] })
+      await rpc.call('turn/start', {
+        threadId,
+        effort: 'low',
+        input: [{ type: 'text', text: '仅供本机用户的工作' }],
+      })
       await Promise.race([occupied.promise, budget])
+      await checkModel(independent, threadId, 'low')
       const before = delivered.length
       const incoming = envelope(
         demoBots[0],

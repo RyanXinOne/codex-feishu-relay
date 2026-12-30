@@ -1,12 +1,13 @@
 import { createServer, type IncomingMessage } from 'node:http'
 import { mkdirSync, readFileSync, writeFileSync, existsSync } from 'node:fs'
 import { DatabaseSync } from 'node:sqlite'
-import { localSettings } from './local.ts'
+import { localSettings, version } from './local.ts'
 import { join, resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { z } from 'zod'
 import { Bridge } from './core/bridge.ts'
 import { lookup, mcpPath, runner, sessions, reviewerFor } from './codex/runtime.ts'
+import { SessionModels } from './codex/models.ts'
 import type { Bot, Session, Transport, Connection } from './model.ts'
 import type { Run } from './core/bridge.ts'
 import { Feishu } from './feishu/transport.ts'
@@ -93,6 +94,7 @@ export function createApp({ port, dir, configPath = 'relay.json' }: Options) {
     run: runner(port),
     list: sessions,
     find: lookup,
+    models: new SessionModels(),
   })
 }
 
@@ -112,6 +114,7 @@ export function createService({
   run,
   list,
   find,
+  models,
 }: {
   port: number
   dir: string
@@ -121,6 +124,7 @@ export function createService({
   run: Run
   list: (q?: string, cursor?: string) => Promise<{ items: Session[]; cursor?: string | null }>
   find: (id: string) => Promise<Session | undefined>
+  models: Pick<SessionModels, 'read' | 'close'>
 }) {
   mkdirSync(dir, { recursive: true, mode: 0o700 })
   const adminFile = join(dir, 'admin')
@@ -161,12 +165,14 @@ export function createService({
     check(room, choices.warning || '机器人未加入该群，或群已不可用。请确认已添加机器人后刷新群列表。')
     return room
   }
-  function overview(): Overview {
+  async function overview(): Promise<Overview> {
     const links = store.links()
+    const settings = await models.read(links.map((l) => l.session.id))
     return {
+      version,
       owner,
       defaultAccess: store.defaultAccess(),
-      links,
+      links: links.map((l) => ({ ...l, session: { ...l.session, ...settings.get(l.session.id) } })),
       desktopKeyFile,
       desktopQueue: !process.env.RELAY_CODEX_SOCKET && process.env.RELAY_DESKTOP_QUEUE !== '0',
       awaitingReply: links.filter((l) => bridge.awaitingReply(l.id)).map((l) => l.id),
@@ -289,7 +295,7 @@ export function createService({
       }
       if (req.headers['x-relay'] !== 'console' || req.headers.authorization !== 'Bearer ' + admin)
         return send(401, { error: '请使用本机管理凭证登录' })
-      if (req.method === 'GET' && path === '/api/overview') return send(200, overview())
+      if (req.method === 'GET' && path === '/api/overview') return send(200, await overview())
       if (req.method === 'POST' && path === '/api/action') return send(200, await apply(await json(req)))
       send(404, { error: '接口不存在' })
     } catch (e) {
@@ -300,6 +306,7 @@ export function createService({
     for (const bot of bots) void transport.start(bot, (id, data) => bridge.receive(id, data))
   })
   function close() {
+    models.close()
     bridge.close()
     transport.close()
     server.close(() => lock.close())

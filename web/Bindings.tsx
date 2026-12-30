@@ -1,24 +1,46 @@
 import { useState } from 'react'
 import { LayoutGrid, Cable, ChevronRight, Plus, Terminal, ArrowLeftRight } from 'lucide-react'
-import { type Overview, type Link } from '../src/model.ts'
-import { type Dialog, Bird, Avatar, Project, Empty, DestinationLabel, activity } from './shared.tsx'
+import { type Overview } from '../src/model.ts'
+import {
+  type Dialog,
+  Bird,
+  Avatar,
+  Project,
+  Empty,
+  DestinationLabel,
+  activity,
+  modelLabel,
+} from './shared.tsx'
 
-function ProjectLabel({ link, data }: { link: Link; data: Overview }) {
+function SessionLabel({ link, data }: { link: Overview['links'][number]; data: Overview }) {
+  const { model, effort, fullEffort } = modelLabel(link.session)
   return (
-    <small>
-      {(link.access ?? data.defaultAccess) === 'full' && (
-        <span className="access-badge">Full Access</span>
-      )}
-      {link.session.project}
-    </small>
+    <span className="node-body session-label">
+      <strong>{link.session.name}</strong>
+      <small title={link.session.project}>
+        {(link.access ?? data.defaultAccess) === 'full' && (
+          <span className="access-badge">Full Access</span>
+        )}
+        {link.session.project}
+      </small>
+      <small
+        className="model-line"
+        title={model + ' · 思考强度 ' + fullEffort + ' · 来自 Codex 当前或最近保存的配置'}
+      >
+        <span>{model}</span>
+        <span className="effort">思考强度 {effort}</span>
+      </small>
+    </span>
   )
 }
 
 export function Diagram({ data, open }: { data: Overview; open: (d: Dialog) => void }) {
   const [compact, setCompact] = useState(data.links.length > 5)
   const links = data.links
-  const mid = (links.length - 1) * 45 + 36
-  const height = mid * 2
+  const rowHeight = 92
+  const gap = 18
+  const height = links.length * rowHeight + (links.length - 1) * gap
+  const mid = height / 2
   const rows = links.map((link) => {
     const i = data.bots.findIndex((b) => b.appId === link.appId)
     return {
@@ -62,7 +84,7 @@ export function Diagram({ data, open }: { data: Overview; open: (d: Dialog) => v
               飞书机器人与会话
             </span>
           </div>
-          <div className="diagram">
+          <div className="diagram" style={{ gridAutoRows: rowHeight, rowGap: gap }}>
             <div className="wires">
               <svg
                 viewBox={'0 0 400 ' + height}
@@ -72,7 +94,7 @@ export function Diagram({ data, open }: { data: Overview; open: (d: Dialog) => v
                 aria-hidden
               >
                 {rows.map(({ link }, i) => {
-                  const y = 36 + i * 90
+                  const y = rowHeight / 2 + i * (rowHeight + gap)
                   const path =
                     'M0 ' +
                     y +
@@ -110,10 +132,7 @@ export function Diagram({ data, open }: { data: Overview; open: (d: Dialog) => v
               >
                 <span className="node source">
                   <Project i={index} />
-                  <span className="node-body">
-                    <strong>{link.session.name}</strong>
-                    <ProjectLabel data={data} link={link} />
-                  </span>
+                  <SessionLabel data={data} link={link} />
                   <b />
                 </span>
                 <ArrowLeftRight className="mobile-link" size={17} />
@@ -160,10 +179,7 @@ function Links({ data, open }: { data: Overview; open: (d: Dialog) => void }) {
         return (
           <button className="link-card" key={link.id} onClick={() => open({ kind: 'link', id: link.id })}>
             <Project i={index} />
-            <div className="node-body">
-              <strong>{link.session.name}</strong>
-              <ProjectLabel data={data} link={link} />
-            </div>
+            <SessionLabel data={data} link={link} />
             <ArrowLeftRight size={18} />
             <Avatar i={i} />
             <DestinationLabel link={link} bot={bot} />

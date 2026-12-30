@@ -11,13 +11,15 @@
 | `src/local.ts`、`src/model.ts` | 本机路径、端口及各模块共用的类型和输入校验 |
 | `src/core/` | `bridge.ts` 按位置路由和投递，`questions.ts` 处理问答与审批，`store.ts` 持久化绑定和同步位置 |
 | `src/feishu/` | `transport.ts` 管理长连接和开放接口，`history.ts` 和 `topics.ts` 负责补读和话题查找，`resources.ts` 与 `attachments.ts` 提取附件引用、下载和生成预览，`provision.ts` 和 `credentials.ts` 负责应用配对与凭证 |
-| `src/codex/` | `runtime.ts` 管理 App Server、Steer 和 Queue，`native.ts` 和 `intent.ts` 处理原生交互与自然语言审批，`config.ts` 生成 MCP 配置 |
+| `src/codex/` | `runtime.ts` 管理 App Server、Steer 和 Queue，`models.ts` 读取绑定会话的模型和思考强度，`native.ts` 和 `intent.ts` 处理原生交互与自然语言审批，`config.ts` 生成 MCP 配置 |
 | `web/` | 管理台入口、会话绑定视图、弹窗、话题选择、接入指南和设置。`shared.tsx` 提供共享组件、样式标记和 API 请求 |
 | `scripts/` | 用户安装向导、自检、桌面端注册、手动配对、前端构建及发布 |
 | `tests/`、`tests/smoke/` | 单元测试、临时数据和隔离的多进程联调 |
 | `docs/` | 权限模板、部署配置、升级、技术说明和实测边界 |
 
 每个机器人按 App ID 和租户接收消息。普通群使用群 ID 匹配，话题同时匹配群 ID 和话题 ID。已绑定位置的真实 @ 经过问答与审批处理后，补齐本位置前文，交给 Codex。MCP 根据凭证和会话定位绑定，再由飞书适配器发回。详见[运行机制](feasibility.md)和[桌面接入实测](desktop-integration.md)。
+
+控制台通过已鉴权的 `/api/overview` 获取服务版本和绑定信息。服务按会话 ID 调用 `thread/read`，设置 `includeTurns: false`，仅读取结果中的 `model` 和 `reasoningEffort` 用于展示。查询不会执行 `thread/resume`，也不会把模型配置写入绑定。多个绑定复用一个只读连接，停止刷新 15 秒后断开。
 
 ## 源码安装
 

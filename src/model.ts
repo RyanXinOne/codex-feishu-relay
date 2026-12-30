@@ -54,6 +54,8 @@ export type Room = Bot['rooms'][number]
 export type JoinedRoom = { chatId: string; name: string; external?: boolean }
 export type RoomChoices = { items: JoinedRoom[]; warning?: string }
 export type Session = { id: string; name: string; project: string }
+// Display-only metadata from Codex. Do not store it as a binding setting.
+export type SessionModel = { model?: string; reasoningEffort?: string }
 export const threadIdSchema = z
   .string()
   .trim()
@@ -149,9 +151,10 @@ export type Conversation = {
 }
 export type Connection = 'idle' | 'connected' | 'connecting' | 'failed' | 'reconnecting'
 export type Overview = {
+  version: string
   owner?: string
   defaultAccess: Access
-  links: Link[]
+  links: (Link & { session: Session & SessionModel })[]
   topics: Topic[]
   bots: (Omit<Bot, 'secretEnv'> & { state: Connection })[]
   errors: Record<string, string>

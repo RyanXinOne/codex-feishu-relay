@@ -10,6 +10,7 @@ import { demoSessions } from './fixtures.ts'
 import { Store } from '../src/core/store.ts'
 import { configSchema } from '../src/model.ts'
 import { createApp } from '../src/server.ts'
+import { version } from '../src/local.ts'
 import { Feishu } from '../src/feishu/transport.ts'
 import { botSecret } from '../src/feishu/credentials.ts'
 
@@ -125,6 +126,7 @@ test('live console requires a separate admin key and refuses simulated inputs, w
     const content = await response.text()
     assert.equal(response.status, 200)
     const overview = JSON.parse(content)
+    assert.equal(overview.version, version)
     assert.equal('demo' in overview, false)
     assert.equal('secretEnv' in overview.bots[0], false)
     assert.deepEqual(overview.links, [])

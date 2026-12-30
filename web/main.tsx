@@ -137,14 +137,14 @@ function App() {
   return (
     <>
       <header className="mobile-top">
-        <Brand />
+        <Brand version={data.version} />
         <button onClick={() => expand(!menu)} aria-label="打开导航">
           <Menu />
         </button>
       </header>
       {menu && <div className="scrim" onClick={() => expand(false)} />}
       <aside className={menu ? 'expanded' : ''}>
-        <Brand />
+        <Brand version={data.version} />
         <div className="nav-title">{data.owner ? data.owner + '的工作空间' : '本机工作空间'}</div>
         <nav>
           {pages.map(({ name, icon: Icon }, i) => (

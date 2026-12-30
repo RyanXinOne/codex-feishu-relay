@@ -7,6 +7,7 @@ import {
   type Destination,
   type Mention,
   type Session,
+  type SessionModel,
   type Transport,
   type HistoryQuery,
   type HistoryRow,
@@ -198,6 +199,11 @@ export function seed(b: Bridge, sessions = demoSessions) {
 export function testApp({ port, dir, profile }: { port: number; dir: string; profile?: DemoProfile }) {
   const local = profile?.sessions ?? demoSessions
   const transport = new Demo()
+  const sessionModels = new Map<string, SessionModel>([
+    ['demo-checkout', { model: 'gpt-5.5', reasoningEffort: 'high' }],
+    ['demo-console', { model: 'gpt-5.4-mini', reasoningEffort: 'medium' }],
+    ['demo-qa', { model: 'gpt-5.4', reasoningEffort: 'xhigh' }],
+  ])
   const app = createService({
     port,
     dir,
@@ -207,9 +213,10 @@ export function testApp({ port, dir, profile }: { port: number; dir: string; pro
     run: simulate,
     list: async (q) => ({ items: local.filter((s) => s.name.includes(q || '')) }),
     find: async (id) => local.find((s) => s.id === id),
+    models: { read: async () => sessionModels, close() {} },
   })
   transport.bridge = app.bridge
   transport.forward = profile?.forward
   seed(app.bridge, local)
-  return app
+  return { ...app, sessionModels }
 }

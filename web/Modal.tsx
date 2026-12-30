@@ -26,6 +26,7 @@ import {
   detailError,
   accessLabel,
   workspaceLabel,
+  modelLabel,
 } from './shared.tsx'
 import { Guide } from './Guide.tsx'
 
@@ -122,6 +123,7 @@ export function Modal({
   }, [d.kind, appId, roomRevision])
   const dialog = useRef<HTMLDialogElement>(null)
   const link = 'id' in d ? data.links.find((l) => l.id === d.id) : undefined
+  const model = link && modelLabel(link.session)
   const saved = d.kind === 'access' ? data.defaultAccess : (link?.access ?? '')
   const [draft, setDraft] = useState<Access | ''>()
   const access = draft ?? saved
@@ -290,6 +292,8 @@ export function Modal({
                   ['群 ID', link.chatId],
                   ...(link.threadId ? [['话题 ID', link.threadId] as [string, string]] : []),
                   ['项目', link.session.project],
+                  ['模型', model?.model],
+                  ['思考强度', model?.fullEffort],
                   ['会话 ID', link.session.id],
                   ['应用 ID', link.appId],
                   ['状态', link.enabled ? activity(data, link.id) : '已暂停'],

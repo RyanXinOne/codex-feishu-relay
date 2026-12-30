@@ -51,7 +51,15 @@ function policyFor(mode: Execution, reviewer: Reviewer) {
   } as const
 }
 export { mcpPath }
-type Thread = { id: string; name?: string; cwd: string; ephemeral?: boolean; status?: { type: string } }
+type Thread = {
+  id: string
+  name?: string
+  cwd: string
+  ephemeral?: boolean
+  status?: { type: string }
+  model?: string | null
+  reasoningEffort?: string | null
+}
 type Params = Record<string, unknown>
 type Frame = {
   id?: number | string
@@ -287,17 +295,20 @@ export async function sessions(searchTerm = '', cursor?: string) {
     rpc.close()
   }
 }
+export async function readThread(rpc: Pick<Rpc, 'call'>, id: string) {
+  const { thread } = await rpc.call<{ thread: Thread }>('thread/read', {
+    threadId: id,
+    includeTurns: false,
+  })
+  check(thread.id === id && !thread.ephemeral, '会话不可绑定')
+  return thread
+}
 export async function lookup(id: string) {
   check(/^[\da-f]{8}-(?:[\da-f]{4}-){3}[\da-f]{12}$/i.test(id), '请输入本机可恢复的 Codex 会话 UUID')
   const rpc = new Rpc()
   try {
     await rpc.init()
-    const { thread } = await rpc.call<{ thread: Thread }>('thread/read', {
-      threadId: id,
-      includeTurns: false,
-    })
-    check(thread.id === id && !thread.ephemeral, '会话不可绑定')
-    return summary(thread)
+    return summary(await readThread(rpc, id))
   } finally {
     rpc.close()
   }

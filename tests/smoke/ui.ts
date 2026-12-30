@@ -6,6 +6,7 @@ import { once } from 'node:events'
 import { createServer, type AddressInfo } from 'node:net'
 import assert from 'node:assert/strict'
 import { testApp as createApp, envelope, Demo } from '../fixtures.ts'
+import { version } from '../../src/local.ts'
 
 const home = mkdtempSync(join(tmpdir(), 'relay-ui-'))
 const probe = createServer()
@@ -33,12 +34,38 @@ try {
   await page.getByLabel('选择管理凭证文件').setInputFiles(app.adminFile)
   await page.locator('.diagram').waitFor()
   await fit()
+  assert.equal(await page.locator('aside .version').innerText(), 'v' + version)
+  const checkModels = async () => {
+    const lines = page.locator('.session-label .model-line')
+    assert.deepEqual(await lines.locator('span:first-child').allTextContents(), [
+      'gpt-5.5',
+      'gpt-5.4-mini',
+      'gpt-5.4',
+    ])
+    assert.deepEqual(await lines.locator('.effort').allTextContents(), [
+      '思考强度 高',
+      '思考强度 中',
+      '思考强度 极高',
+    ])
+  }
+  await checkModels()
   // Only render documentation with the temporary test database and inert adapter.
   if (process.argv.includes('--docs')) {
     await page.setViewportSize({ width: 1380, height: 720 })
     await page.screenshot({ path: 'docs/console.png', animations: 'disabled', fullPage: true })
     await page.setViewportSize({ width: 1440, height: 1000 })
   }
+  await button('列表视图').click()
+  await checkModels()
+  await page.locator('.link-card').first().click()
+  await page.locator('dialog').getByText('高（high）', { exact: true }).waitFor()
+  app.sessionModels.set('demo-checkout', { model: 'gpt-5.4', reasoningEffort: 'max' })
+  await page.locator('dialog').getByText('最高（max）', { exact: true }).waitFor()
+  await close()
+  await page.locator('.link-card').first().getByText('思考强度 最高', { exact: true }).waitFor()
+  assert.equal('model' in app.bridge.store.links()[0].session, false)
+  await button('连接图').click()
+  console.log('UI: version, per-session model and effort, live updates in list and details OK')
   const pendingId = app.bridge.store.links()[0].id
   for (const approval of [false, true]) {
     const cancel = new AbortController()
@@ -175,6 +202,8 @@ try {
   await page.locator('dialog').waitFor({ state: 'detached' })
   const card = page.locator('.link-card').last()
   assert.equal(await page.locator('.link-card').count(), 4)
+  await card.getByText('模型未知', { exact: true }).waitFor()
+  await card.getByText('思考强度 未知', { exact: true }).waitFor()
   await card.click()
   await button('MCP 配置').click()
   await button('生成并替换旧凭证').click()
@@ -337,6 +366,7 @@ try {
   for (const width of [1024, 768, 390, 360]) {
     await page.setViewportSize({ width, height: 830 })
     await fit()
+    if (width < 996) assert.equal(await page.locator('.mobile-top .version').innerText(), 'v' + version)
   }
   await button('打开导航').click()
   await button('接入配置').click()

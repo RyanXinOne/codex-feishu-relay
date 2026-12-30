@@ -1,6 +1,6 @@
 import { type ReactNode } from 'react'
 import { Cable, Terminal, PanelsTopLeft, Braces, FlaskConical, Box, FileCode2 } from 'lucide-react'
-import { type Link, type Overview } from '../src/model.ts'
+import { type Link, type Overview, type SessionModel } from '../src/model.ts'
 
 export type Dialog =
   { kind: 'create' | 'guide' | 'access' } | { kind: 'link' | 'remove' | 'token'; id: string }
@@ -60,13 +60,39 @@ export function Bird() {
     </svg>
   )
 }
-export function Brand() {
+export function Brand({ version }: { version?: string }) {
   return (
     <div className="brand">
       <img src="/logo.svg" alt="" />
-      Relay
+      <span>
+        Relay
+        {version && (
+          <small className="version" title="当前运行的 Relay 版本">
+            v{version}
+          </small>
+        )}
+      </span>
     </div>
   )
+}
+const effortNames = new Map([
+  ['none', '关闭'],
+  ['minimal', '最低'],
+  ['low', '低'],
+  ['medium', '中'],
+  ['high', '高'],
+  ['xhigh', '极高'],
+  ['max', '最高'],
+  ['auto', '自动'],
+])
+export function modelLabel({ model, reasoningEffort }: SessionModel) {
+  const raw = reasoningEffort || '未知'
+  const effort = effortNames.get(raw)
+  return {
+    model: model || '模型未知',
+    effort: effort || raw,
+    fullEffort: effort ? effort + '（' + raw + '）' : raw,
+  }
 }
 export function Empty({ children }: { children: ReactNode }) {
   return (
