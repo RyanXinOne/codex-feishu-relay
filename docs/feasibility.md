@@ -13,7 +13,7 @@
 | 如何确定发往哪个位置 | 依据[话题概述](https://open.feishu.cn/document/im-v1/message/thread-introduction.md)，`thread_id` 是话题标识。普通引用也可能有 `root_id`。普通消息按应用和群匹配，话题还需要同一个话题 ID。 |
 | 如何发消息 | [发送消息](https://open.feishu.cn/document/server-docs/im-v1/message/create.md)用于主动发群消息。[回复消息](https://open.feishu.cn/document/server-docs/im-v1/message/reply.md)用于回复原消息。普通回复用 `reply_in_thread=false`，话题内用 `true`。通过[文本 at 标签](https://open.feishu.cn/document/server-docs/im-v1/message-content-description/create_json.md)生成真实提及。 |
 | 能否邀请成员 | [邀请入群接口](https://open.feishu.cn/document/server-docs/group/chat-member/create.md)接受用户 Open ID 和机器人 App ID。邀请对整个群生效。项目在群配置中默认关闭此能力。 |
-| 如何保持上下文 | [Codex App Server](https://learn.chatgpt.com/docs/app-server)通过 `thread/resume` 恢复会话。可独立执行时使用 `turn/start`。有可访问的进行中轮次时优先 `turn/steer`，核对返回的 `turnId`。独立桌面客户端持有写入权时使用 [Codex 原生队列](https://learn.chatgpt.com/docs/developer-commands)，见[实测结果](desktop-integration.md)。 |
+| 如何保持上下文 | [Codex App Server](https://learn.chatgpt.com/docs/app-server)通过 `thread/resume` 恢复会话。可独立执行时使用 `turn/start`。有可访问的进行中轮次时优先 `turn/steer`，核对返回的 `turnId`。按需模式下，独立桌面客户端持有写入权时默认使用 [Codex 原生队列](https://learn.chatgpt.com/docs/developer-commands)，见[实测结果](desktop-integration.md)。 |
 | 如何给过程反馈 | 参照 [OpenAI 的进展更新建议](https://developers.openai.com/api/docs/guides/latest-model#progress-updates)，鼓励 Codex 尽快说明下一步，在重要发现或方向变化时更新。正式汇报优先 @ 对应发送者是本项目的飞书沟通偏好。 |
 | 为什么需要本机服务 | 外部事件由常驻服务接收并交给 Codex。本轮使用的 [stdio MCP](https://developers.openai.com/codex/mcp/) 负责查询绑定和回复。通过[分工具审批配置](https://developers.openai.com/codex/config-reference/)允许当前绑定的 Relay 工具在非交互模式下调用，其他 MCP 不参与本轮。 |
 
@@ -77,9 +77,13 @@ Relay 复用同一条 App Server 连接。若插入恰逢轮次结束，确认�
 
 每条输入有独立的 `replyTo.messageId`。只有本轮已接收或本绑定仍持有回复地址的排队消息 ID 可以作为 MCP 回复或补读的目标。多人插话时，`mention="sender"` 需要指定对应消息 ID。模型无法通过群 ID、话题 ID 或根消息 ID 改写绑定。仅在明确传入 `mention` 时生成真实 @。
 
-桌面队列保留原始输入和增量前文。桌面端 MCP 由本机凭证认证，根据 Codex 提供的 `_meta.threadId` 找到绑定，不接受模型自行填写目标会话。排队时只有收到明确的 CLI 回执才能标为「待回信」。一次成功的带 ID 回复或进度发送确认该消息已处理，只有自动历史查询成功才推进持久化同步位置。
+常驻独占下，每个接管的会话使用独立的内存凭证。Relay MCP 从 Codex 工具调用的元数据获取会话和轮次 ID。仅在命中该会话正在执行的飞书轮次时，才能使用它的临时授权。进程断开或会话交还后不再接受旧凭证。
 
-普通模式临时 MCP 凭证在本轮结束后失效。[共享模式](deployment.md#7-共享本机-app-server)复用配置好的独立 MCP。Relay 在插入前检查相同的绑定、只读沙箱和 MCP 服务。只有显式通过 MCP 发送的内容才会出现在飞书，暂停时保留本地交互工作。
+常驻独占时，这台电脑上的启用绑定共用一个进程。接管、重新连接和交还按会话分别执行。占用冲突不会触发排队，详见[接管和释放会话](deployment.md#7-接管和释放会话)。
+
+按需模式下，桌面队列保留原始输入和增量前文。桌面端 MCP 由本机凭证认证，根据 Codex 提供的 `_meta.threadId` 找到绑定，不接受模型自行填写目标会话。排队时只有收到明确的 CLI 回执才能标为「待回信」。一次成功的带 ID 回复或进度发送确认该消息已处理，只有自动历史查询成功才推进持久化同步位置。
+
+按需模式临时 MCP 凭证在本轮结束后失效。[共享模式](deployment.md#按需模式下共享本机-app-server)复用配置好的独立 MCP。Relay 在插入前检查相同的绑定、只读沙箱和 MCP 服务。只有显式通过 MCP 发送的内容才会出现在飞书，暂停时保留本地交互工作。
 
 ## 问答和审批如何回到正确的请求
 
@@ -94,7 +98,7 @@ Relay 复用同一条 App Server 连接。若插入恰逢轮次结束，确认�
 - 原轮次正在等待原生请求。Relay 在独立进程启动 [App Server 临时会话](https://learn.chatgpt.com/docs/app-server)，使用只读沙箱，关闭工作环境、插件、网络搜索和 MCP。仅传入本次操作与真人答复，使用 `outputSchema` 约束为同意、拒绝、追问或无关。决定必须附带与整条答复一致的原文。该校验能排除截断或格式错误，无法保证模型理解完全正确。
 - 不确定或判断异常时，原请求仍等待，机器人 @ 回复人澄清。无关的直接 @ 转交普通对话。判断限时 25 秒，不延长 4 分钟的审批窗口。新答复使尚未生效的旧判断失效，已取消或过期的请求不会因迟到的结果恢复。
 - 直接 @ 的业务回复保留自由文本，交给 Codex 结合会话判断。`relay_ask` 返回的 `followUp` 含来源消息 ID、发送者以及是否被同一绑定的多个等待调用收到。多个问题可以用一句话回答，`shared` 为真时请把来自同一消息的内容合并理解。机器人无需重复发言。
-- `item/autoApprovalReview/completed` 是已完成的审核结果。拒绝、超时、中止及可识别的权限错误会在原位置发出提示，不发布原始日志或审核推理。绑定暂停、解绑、轮次终止或 `serverRequest/resolved` 时清除等待。问题和答案不写入 Relay 的数据库。
+- `item/autoApprovalReview/completed` 是已完成的审核结果。拒绝、超时、中止及可识别的权限错误会在原位置发出提示，不发布原始日志或审核推理。按需模式下暂停会取消等待，常驻独占下暂停保留本轮的问答。解绑、轮次终止或 `serverRequest/resolved` 时清除等待。问题和答案不写入 Relay 的数据库。
 
 见[桌面与独立进程实测](desktop-integration.md)。
 

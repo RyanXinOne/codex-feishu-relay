@@ -150,6 +150,30 @@ export type Conversation = {
   attachments?: Attachment[]
 }
 export type Connection = 'idle' | 'connected' | 'connecting' | 'failed' | 'reconnecting'
+export const deliveryModeSchema = z.enum(['onDemand', 'resident'])
+export type DeliveryMode = z.output<typeof deliveryModeSchema>
+export type Takeover = {
+  state:
+    | 'onDemand'
+    | 'queued'
+    | 'acquiring'
+    | 'waiting'
+    | 'owned'
+    | 'running'
+    | 'releasing'
+    | 'paused'
+    | 'error'
+  detail?: string
+}
+export type WriterPreview = {
+  ticket: string
+  pid: number
+  executable: string
+  started: string
+  threads: number
+  bindings: string[]
+  expires: number
+}
 export type Overview = {
   version: string
   owner?: string
@@ -159,11 +183,14 @@ export type Overview = {
   bots: (Omit<Bot, 'secretEnv'> & { state: Connection })[]
   errors: Record<string, string>
   contextWarnings: Record<string, string>
+  deliveryMode: DeliveryMode
+  modeBlocked?: string
   awaitingReply: string[]
+  desktopQueue: boolean
+  takeover: Record<string, Takeover>
   waiting: Record<string, 'approval' | 'answer'>
   review: 'auto_review' | 'user'
   desktopKeyFile: string
-  desktopQueue: boolean
   mcpPath: string
   nodePath: string
   port: number

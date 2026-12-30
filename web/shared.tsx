@@ -3,7 +3,9 @@ import { Cable, Terminal, PanelsTopLeft, Braces, FlaskConical, Box, FileCode2 } 
 import { type Link, type Overview, type SessionModel } from '../src/model.ts'
 
 export type Dialog =
-  { kind: 'create' | 'guide' | 'access' } | { kind: 'link' | 'remove' | 'token'; id: string }
+  | { kind: 'mode'; target: Overview['deliveryMode'] }
+  | { kind: 'create' | 'guide' | 'access' }
+  | { kind: 'link' | 'remove' | 'token'; id: string }
 export function workspaceLabel(data: Overview) {
   return data.review === 'user' ? '工作区 · 飞书人工审批' : '工作区 · Approve for Me'
 }
@@ -120,11 +122,22 @@ export function DestinationLabel({ link, bot }: { link: Link; bot?: Bot }) {
     </span>
   )
 }
+export const takeoverLabel = {
+  onDemand: '已启用',
+  queued: '待回信',
+  acquiring: '接管中',
+  waiting: '等待释放',
+  owned: '已接管',
+  running: '工作中',
+  releasing: '释放中',
+  paused: '已暂停',
+  error: '接管失败',
+}
 export function activity(data: Overview, id: string) {
   const waiting = data.waiting[id]
   if (waiting === 'approval') return '待审批'
   if (waiting === 'answer') return '待回答'
-  return data.awaitingReply.includes(id) ? '待回信' : '已启用'
+  return takeoverLabel[data.takeover[id].state]
 }
 export async function api(body?: unknown) {
   const res = await fetch(body ? '/api/action' : '/api/overview', {

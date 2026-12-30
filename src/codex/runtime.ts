@@ -73,8 +73,8 @@ const connectionError = () => new Problem('Codex App Server 已断开，请检�
 class RpcRejected extends Problem {}
 // A specific rejection before any user input was submitted. Never infer
 // ownership from the generic -32600 code or a local "notLoaded" status.
-class PermissionBlocked extends RpcRejected {}
-class WriterBusy extends RpcRejected {}
+export class PermissionBlocked extends RpcRejected {}
+export class WriterBusy extends RpcRejected {}
 const cliEnv = (env: NodeJS.ProcessEnv) =>
   Object.fromEntries(
     Object.entries(env).filter(([k]) => !k.startsWith('RELAY_') && k !== 'CODEX_THREAD_ID')
@@ -87,6 +87,9 @@ function writerOwnsThread(error: Frame['error'], threadId: string) {
     error.message === 'thread ' + threadId + ' already has an active writer'
   )
 }
+
+export const queueEnabled = (env: NodeJS.ProcessEnv) =>
+  !env.RELAY_CODEX_SOCKET && env.RELAY_DESKTOP_QUEUE !== '0'
 
 async function queueInput(env: NodeJS.ProcessEnv, c: Conversation, signal: AbortSignal) {
   const threadId = c.destination.link.session.id
@@ -277,23 +280,17 @@ const summary = (thread: Thread): Session => ({
   name: thread.name || '会话 ' + thread.id.slice(-8),
   project: basename(thread.cwd),
 })
-export async function sessions(searchTerm = '', cursor?: string) {
-  const rpc = new Rpc()
-  try {
-    await rpc.init()
-    const page = await rpc.call<{ data: Thread[]; nextCursor: string | null }>('thread/list', {
-      archived: false,
-      limit: 50,
-      currentAccountOnly: true,
-      modelProviders: [],
-      sourceKinds: ['cli', 'vscode', 'appServer', 'exec'],
-      searchTerm: searchTerm || undefined,
-      cursor,
-    })
-    return { items: page.data.filter((t) => !t.ephemeral).map(summary), cursor: page.nextCursor }
-  } finally {
-    rpc.close()
-  }
+export async function sessions(rpc: Rpc, searchTerm = '', cursor?: string) {
+  const page = await rpc.call<{ data: Thread[]; nextCursor: string | null }>('thread/list', {
+    archived: false,
+    limit: 50,
+    currentAccountOnly: true,
+    modelProviders: [],
+    sourceKinds: ['cli', 'vscode', 'appServer', 'exec'],
+    searchTerm: searchTerm || undefined,
+    cursor,
+  })
+  return { items: page.data.filter((t) => !t.ephemeral).map(summary), cursor: page.nextCursor }
 }
 export async function readThread(rpc: Pick<Rpc, 'call'>, id: string) {
   const { thread } = await rpc.call<{ thread: Thread }>('thread/read', {
@@ -303,15 +300,9 @@ export async function readThread(rpc: Pick<Rpc, 'call'>, id: string) {
   check(thread.id === id && !thread.ephemeral, '会话不可绑定')
   return thread
 }
-export async function lookup(id: string) {
+export async function lookup(rpc: Rpc, id: string): Promise<Session | undefined> {
   check(/^[\da-f]{8}-(?:[\da-f]{4}-){3}[\da-f]{12}$/i.test(id), '请输入本机可恢复的 Codex 会话 UUID')
-  const rpc = new Rpc()
-  try {
-    await rpc.init()
-    return summary(await readThread(rpc, id))
-  } finally {
-    rpc.close()
-  }
+  return summary(await readThread(rpc, id))
 }
 
 export async function options(
@@ -347,7 +338,7 @@ export async function options(
           command: process.execPath,
           args: [mcpPath],
           required: true,
-          // Only this turn's Relay server can use the credential for the bound conversation.
+          // Scope this MCP to the bound conversation. Resident credentials are checked per turn.
           enabled_tools: tools,
           tool_timeout_sec: 290,
           tools: Object.fromEntries(tools.map((name) => [name, { approval_mode: 'approve' }])),
@@ -397,8 +388,13 @@ export function turnInput(c: Conversation, shared: boolean) {
     ...(c.attachments ?? []).flatMap((a) => (a.preview ? [{ type: 'localImage', path: a.preview }] : [])),
   ]
 }
+// A resident App Server multiplexes these callbacks by thread. Each turn
+// gets its own view, never the process-wide notification handlers.
+export type TurnRpc = Pick<Rpc, 'call' | 'closed' | 'onEvent' | 'onRequest' | 'onClose'> & {
+  started?: (turnId: string) => void
+}
 async function steerInput(
-  rpc: Rpc,
+  rpc: TurnRpc,
   c: Conversation,
   turnId: string,
   ended: () => boolean,
@@ -425,7 +421,7 @@ async function steerInput(
   }
 }
 async function submit(
-  rpc: Rpc,
+  rpc: TurnRpc,
   c: Conversation,
   signal: AbortSignal,
   shared: boolean,
@@ -468,7 +464,7 @@ async function submit(
   return turnId
 }
 export async function turn(
-  rpc: Rpc,
+  rpc: TurnRpc,
   conversation: Conversation,
   signal: AbortSignal,
   timeout = 900000,
@@ -527,10 +523,10 @@ export async function turn(
     throw error
   })
   current = turnId
+  rpc.started?.(turnId)
   if (!shared && interaction) native = new NativeTurn(threadId, turnId, interaction, signal, interpret)
   const stop = () => {
-    if (!ended && !shared)
-      rpc.send({ id: ++rpc.seq, method: 'turn/interrupt', params: { threadId, turnId } })
+    if (!ended && !shared) void rpc.call('turn/interrupt', { threadId, turnId }).catch(() => {})
     ended = true
     finished.reject(new Problem('对话已取消或回复超时'))
   }
@@ -568,6 +564,26 @@ export async function turn(
     clearTimeout(timer)
   }
 }
+export function verifyPolicy(
+  result: {
+    sandbox?: { type: string; networkAccess?: boolean }
+    approvalPolicy: string
+    approvalsReviewer?: string
+  },
+  access: Execution,
+  reviewer: Reviewer
+) {
+  const expected = policyFor(access, reviewer)
+  if (
+    result.sandbox?.type !== expected.sandboxPolicy.type ||
+    (expected.sandboxPolicy.type !== 'dangerFullAccess' && result.sandbox?.networkAccess !== false) ||
+    result.approvalPolicy !== expected.approvalPolicy ||
+    (expected.approvalsReviewer && result.approvalsReviewer !== expected.approvalsReviewer)
+  )
+    throw new PermissionBlocked('未获得预期的 Codex 权限及审批策略，已停止执行')
+}
+
+// On-demand delivery owns the connection for one turn. Only this path may queue.
 export function runner(port: number, env = process.env): Run {
   const interpret = interpreter(
     (cwd) => new Rpc({ ...env, RELAY_CODEX_SOCKET: undefined }, 'read-only', cwd)
@@ -607,8 +623,7 @@ export function runner(port: number, env = process.env): Run {
               )),
         })
       } catch (error) {
-        if (!(error instanceof WriterBusy) || env.RELAY_CODEX_SOCKET || env.RELAY_DESKTOP_QUEUE === '0')
-          throw error
+        if (!(error instanceof WriterBusy) || !queueEnabled(env)) throw error
         signal.throwIfAborted()
         externalMcp('queue')
         await queueInput(env, conversation, signal)
@@ -618,14 +633,7 @@ export function runner(port: number, env = process.env): Run {
         result.thread.id === threadId && (shared || result.thread.status?.type !== 'active'),
         '目标会话由另一进程运行或 ID 不匹配，请检查共享 App Server'
       )
-      const expected = policyFor(shared ? 'read-only' : access, reviewer)
-      if (
-        result.sandbox?.type !== expected.sandboxPolicy.type ||
-        (expected.sandboxPolicy.type !== 'dangerFullAccess' && result.sandbox?.networkAccess !== false) ||
-        result.approvalPolicy !== expected.approvalPolicy ||
-        (expected.approvalsReviewer && result.approvalsReviewer !== expected.approvalsReviewer)
-      )
-        throw new PermissionBlocked('未获得预期的 Codex 权限及审批策略，已停止执行')
+      verifyPolicy(result, shared ? 'read-only' : access, reviewer)
       await checkTools(rpc, threadId)
       if (shared) {
         // Do not steer private work or a session whose existing MCP points elsewhere.

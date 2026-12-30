@@ -1,4 +1,6 @@
 import { createService } from '../src/server.ts'
+import type { Resident } from '../src/codex/resident.ts'
+import type { WriterControl } from '../src/codex/writer.ts'
 import { randomUUID } from 'node:crypto'
 import { setTimeout as wait } from 'node:timers/promises'
 import { Bridge, type Run } from '../src/core/bridge.ts'
@@ -196,7 +198,21 @@ export function seed(b: Bridge, sessions = demoSessions) {
   b.bind(primary, 'oc_team', sessions[2], { threadId: 'omt_payment', topicName: '支付回归' })
 }
 
-export function testApp({ port, dir, profile }: { port: number; dir: string; profile?: DemoProfile }) {
+export function testApp({
+  port,
+  dir,
+  profile,
+  resident,
+  writers,
+  run = simulate,
+}: {
+  port: number
+  dir: string
+  profile?: DemoProfile
+  run?: Run
+  resident?: Resident
+  writers?: WriterControl
+}) {
   const local = profile?.sessions ?? demoSessions
   const transport = new Demo()
   const sessionModels = new Map<string, SessionModel>([
@@ -204,19 +220,34 @@ export function testApp({ port, dir, profile }: { port: number; dir: string; pro
     ['demo-console', { model: 'gpt-5.4-mini', reasoningEffort: 'medium' }],
     ['demo-qa', { model: 'gpt-5.4', reasoningEffort: 'xhigh' }],
   ])
+  const classic = {
+    run,
+    list: async (q?: string) => ({ items: local.filter((s) => s.name.includes(q || '')), cursor: null }),
+    find: async (id: string) => local.find((s) => s.id === id),
+    read: async () => sessionModels,
+    close() {},
+  }
+  const engine: Parameters<typeof createService>[0]['resident'] = resident ?? {
+    ...classic,
+    pid: undefined,
+    sync() {},
+    async deactivate() {},
+    status: (l) => ({ state: l.enabled ? 'owned' : 'paused' }),
+    authorize: (token) => token,
+    retry() {},
+  }
   const app = createService({
     port,
     dir,
     owner: profile?.owner,
     bots: profile?.bots ?? demoBots,
     transport,
-    run: simulate,
-    list: async (q) => ({ items: local.filter((s) => s.name.includes(q || '')) }),
-    find: async (id) => local.find((s) => s.id === id),
-    models: { read: async () => sessionModels, close() {} },
+    classic,
+    resident: engine,
+    writers,
   })
   transport.bridge = app.bridge
   transport.forward = profile?.forward
   seed(app.bridge, local)
-  return { ...app, sessionModels }
+  return { ...app, sessionModels, engine }
 }

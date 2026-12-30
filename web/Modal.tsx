@@ -15,13 +15,21 @@ import {
   RefreshCw,
   Search,
 } from 'lucide-react'
-import { type Access, type Link, type Overview, type Session, type RoomChoices } from '../src/model.ts'
+import {
+  type Access,
+  type Link,
+  type Overview,
+  type Session,
+  type RoomChoices,
+  type WriterPreview,
+} from '../src/model.ts'
 import { TopicPicker } from './TopicPicker.tsx'
 import {
   type Dialog,
   Avatar,
   addressLabel,
   activity,
+  takeoverLabel,
   api,
   detailError,
   accessLabel,
@@ -123,7 +131,43 @@ export function Modal({
   }, [d.kind, appId, roomRevision])
   const dialog = useRef<HTMLDialogElement>(null)
   const link = 'id' in d ? data.links.find((l) => l.id === d.id) : undefined
+  const resident = data.deliveryMode === 'resident'
+  const [acceptQueued, acknowledge] = useState(false)
   const model = link && modelLabel(link.session)
+  const takeover = link && data.takeover[link.id]
+  const [writer, showWriter] = useState<WriterPreview>()
+  const [confirmed, confirmStop] = useState(false)
+  useEffect(() => {
+    if (takeover?.state !== 'waiting' || !writer) return
+    const timer = setTimeout(
+      () => {
+        showWriter(undefined)
+        confirmStop(false)
+        fail('确认已过期，请重新查看占用进程。')
+      },
+      Math.max(0, writer.expires - Date.now())
+    )
+    return () => clearTimeout(timer)
+  }, [writer, takeover?.state])
+  useEffect(() => {
+    if (takeover?.state !== 'waiting') {
+      showWriter(undefined)
+      confirmStop(false)
+    }
+  }, [takeover?.state])
+  async function inspect() {
+    if (!link || working) return
+    busy(true)
+    fail('')
+    confirmStop(false)
+    try {
+      showWriter(await api({ op: 'inspectWriter', id: link.id }))
+    } catch (e) {
+      fail(detailError(e))
+    } finally {
+      busy(false)
+    }
+  }
   const saved = d.kind === 'access' ? data.defaultAccess : (link?.access ?? '')
   const [draft, setDraft] = useState<Access | ''>()
   const access = draft ?? saved
@@ -134,7 +178,7 @@ export function Modal({
       <select
         id="access"
         value={access}
-        disabled={working}
+        disabled={working || takeover?.state === 'releasing'}
         onChange={(e) => setDraft(e.target.value as Access | '')}
       >
         {d.kind !== 'access' && <option value="">跟随本机 · {accessLabel(data)}</option>}
@@ -153,7 +197,7 @@ export function Modal({
           本位置任一真人都能处理发到这里的审批请求。
         </p>
       )}
-      {data.desktopQueue && <p className="muted">桌面端排队时沿用目标会话的权限。</p>}
+
       {d.kind === 'link' && link && saved !== access && (
         <div className="access-row">
           <button type="button" disabled={working} onClick={() => setDraft(undefined)}>
@@ -162,7 +206,7 @@ export function Modal({
           <button
             type="button"
             className="primary"
-            disabled={working}
+            disabled={working || takeover?.state === 'releasing'}
             onClick={() => act({ op: 'access', id: link.id, access: access || null }, '绑定权限已更新')}
           >
             保存绑定权限
@@ -226,10 +270,11 @@ export function Modal({
           sessionId: session.trim(),
           access: access || undefined,
         },
-        '会话已绑定'
+        resident ? '已保存绑定，Relay 正在尝试接管' : '已保存绑定，按需接收飞书消息'
       )
   }
   const titles = {
+    mode: d.kind === 'mode' && d.target === 'resident' ? '开启常驻独占？' : '切回按需模式？',
     create: '新建绑定',
     guide: '接入指南',
     access: '修改默认权限',
@@ -255,6 +300,83 @@ export function Modal({
         </div>
         <div className="modal-body">
           {d.kind === 'guide' && <Guide />}
+          {d.kind === 'mode' && (
+            <>
+              <p>
+                统一应用于本机 {data.links.filter((l) => l.enabled).length}{' '}
+                条已启用的绑定和以后新建的绑定。已暂停的绑定保持暂停，执行权限不变。
+              </p>
+              {d.target === 'resident' ? (
+                <>
+                  <p>
+                    <strong>随时插话。</strong> Relay 持续接管会话，在飞书 @
+                    机器人就能把补充要求直接插入当前工作，无需等下一轮。
+                  </p>
+                  <p>
+                    <strong>限制 App 操作。</strong> 接管期间无法在 Codex App
+                    中直接操作这些会话。暂停单条绑定或关闭此开关，等释放后就能继续使用 App。
+                  </p>
+                  <p className="muted">
+                    请先处理完 App 中的工作和排队消息。接管前收到的新 @ 不会排队，需在接管后重新发送。
+                  </p>
+                  {data.awaitingReply.length > 0 && (
+                    <div className="access-warning">
+                      有 {data.awaitingReply.length}{' '}
+                      条绑定仍在等桌面端回信。已提交的消息无法撤回，切换时不会重发。
+                      <label className="shared-choice">
+                        <input
+                          type="checkbox"
+                          checked={acceptQueued}
+                          onChange={(e) => acknowledge(e.target.checked)}
+                        />
+                        已在 Codex App 中核对工作和队列
+                      </label>
+                    </div>
+                  )}
+                </>
+              ) : (
+                <>
+                  <p>
+                    释放本机所有已接管的会话，恢复 rc.4 的按需模式。之后可在 Codex App
+                    中直接操作这些会话。
+                  </p>
+                  <p className="muted">
+                    Relay 执行时仍可随时插话。App 占用会话时，飞书消息默认进入原生队列，沿用 App
+                    会话的权限。回信需要配置桌面端 MCP。
+                  </p>
+                </>
+              )}
+              {data.modeBlocked && (
+                <div className="hint" role="status">
+                  <CircleAlert />
+                  {data.modeBlocked}
+                </div>
+              )}
+              <div className="actions">
+                <button onClick={close} disabled={working}>
+                  取消
+                </button>
+                <button
+                  className="primary"
+                  disabled={
+                    working ||
+                    !!data.modeBlocked ||
+                    (d.target === 'resident' && data.awaitingReply.length > 0 && !acceptQueued)
+                  }
+                  onClick={() =>
+                    act(
+                      { op: 'deliveryMode', mode: d.target, ...(acceptQueued && { acceptQueued: true }) },
+                      d.target === 'resident'
+                        ? '已开启常驻独占，正在接管会话'
+                        : '已释放会话，切回按需模式'
+                    )
+                  }
+                >
+                  {working ? '切换中…' : d.target === 'resident' ? '开启常驻独占' : '切回按需模式'}
+                </button>
+              </div>
+            </>
+          )}
           {d.kind === 'access' && (
             <>
               <p>
@@ -296,9 +418,89 @@ export function Modal({
                   ['思考强度', model?.fullEffort],
                   ['会话 ID', link.session.id],
                   ['应用 ID', link.appId],
-                  ['状态', link.enabled ? activity(data, link.id) : '已暂停'],
+                  [resident ? '接管状态' : '绑定状态', takeoverLabel[data.takeover[link.id].state]],
+                  ...(data.waiting[link.id]
+                    ? [['当前工作', activity(data, link.id)] as [string, string]]
+                    : []),
                 ]}
               />
+              {takeover?.detail && (
+                <div className="hint">
+                  <CircleAlert />
+                  {takeover.detail}
+                </div>
+              )}
+              {resident && (takeover?.state === 'waiting' || takeover?.state === 'error') && (
+                <div className="takeover-tools">
+                  <p>Relay 会自动重试。接管前收到的 @ 不会执行或排队，请在接管成功后重新发送。</p>
+                  <div className="actions">
+                    {takeover.state === 'waiting' && !writer && (
+                      <button disabled={working} onClick={inspect}>
+                        查看占用进程
+                      </button>
+                    )}
+                    <button
+                      disabled={working}
+                      onClick={() => act({ op: 'retry', id: link.id }, '正在重新接管会话')}
+                    >
+                      <RefreshCw />
+                      重试接管
+                    </button>
+                  </div>
+                  {takeover.state === 'waiting' && writer && (
+                    <div className="writer-warning">
+                      <strong>强制结束会中断整个 App Server 上的工作</strong>
+                      <p>
+                        建议先在原客户端释放会话。此进程持有 {writer.threads}{' '}
+                        个会话的写锁，强制结束可能丢失未保存的进度。原客户端也可能自动重启。
+                      </p>
+                      <Info
+                        items={[
+                          ['进程号', String(writer.pid)],
+                          ['启动时间', writer.started],
+                          ['可执行文件', writer.executable],
+                          ['涉及的绑定', writer.bindings.join('、') || link.session.name],
+                        ]}
+                      />
+                      <label>
+                        <input
+                          type="checkbox"
+                          disabled={working}
+                          checked={confirmed}
+                          onChange={(e) => confirmStop(e.target.checked)}
+                        />
+                        我确认可以中断该进程上的所有会话
+                      </label>
+                      <div className="actions">
+                        <button
+                          disabled={working}
+                          onClick={() => {
+                            showWriter(undefined)
+                            confirmStop(false)
+                          }}
+                        >
+                          取消
+                        </button>
+                        <button
+                          className="danger"
+                          disabled={working || !confirmed}
+                          onClick={() => {
+                            const key = writer.ticket
+                            showWriter(undefined)
+                            confirmStop(false)
+                            void act(
+                              { op: 'stopWriter', id: link.id, ticket: key, confirm: true },
+                              '已发送结束信号，Relay 正在重试接管'
+                            )
+                          }}
+                        >
+                          强制结束进程
+                        </button>
+                      </div>
+                    </div>
+                  )}
+                </div>
+              )}
               {permissions}
               {data.errors[link.id] && (
                 <div className="error" role="alert">
@@ -313,13 +515,6 @@ export function Modal({
                     : '等待飞书答复。在原群或话题直接 @ 机器人回答即可。'}
                 </div>
               )}
-              {!data.waiting[link.id] && data.awaitingReply?.includes(link.id) && (
-                <div className="hint">
-                  <CircleAlert />
-                  消息已交给 Codex 队列，尚未收到对应的 MCP
-                  回信。可在桌面端查看进度，或到「接入配置」核对桌面端 MCP。
-                </div>
-              )}
               {data.contextWarnings?.[link.id] && (
                 <div className="hint">
                   <CircleAlert />
@@ -327,8 +522,9 @@ export function Modal({
                 </div>
               )}
               <p className="muted">
-                收到 @ 时，Codex 会同时看到当前群聊或话题的新增前文。暂停后停止投递和回信，已经进入 Codex
-                原生队列的消息无法撤回。
+                {resident
+                  ? '暂停后停止接收新工作，等当前轮次结束即可在 Codex App 中操作会话。'
+                  : '按需模式下暂停会中断 Relay 正在执行的工作。已交给 Codex App 的消息无法撤回。'}
               </p>
               <div className="actions split">
                 <button className="danger-text" onClick={() => open({ kind: 'remove', id: link.id })}>
@@ -340,12 +536,18 @@ export function Modal({
                   MCP 配置
                 </button>
                 <button
-                  disabled={working || saved !== access}
+                  disabled={working || saved !== access || takeover?.state === 'releasing'}
                   className="primary"
                   onClick={() =>
                     act(
                       { op: 'toggle', id: link.id, enabled: !link.enabled },
-                      link.enabled ? '已暂停绑定' : '已启用绑定'
+                      resident
+                        ? link.enabled
+                          ? '已停止接收新工作，正在释放会话'
+                          : '已启用绑定，正在接管'
+                        : link.enabled
+                          ? '已暂停绑定'
+                          : '已启用绑定'
                     )
                   }
                 >
@@ -359,7 +561,9 @@ export function Modal({
             <>
               <p>
                 解除「{link.session.name}」与「{bot(link)?.name || link.appId}·{' '}
-                {addressLabel(link, bot(link))}」的绑定？解除后将停止收发消息，独立 MCP 凭证会失效。
+                {addressLabel(link, bot(link))}
+                」的绑定？解除后将中断这条绑定由 Relay 执行的工作并撤销独立 MCP 凭证。
+                {resident ? 'Relay 将释放会话。' : '已入队的消息无法撤回。'}
               </p>
               <div className="actions">
                 <button onClick={close}>取消</button>
@@ -386,12 +590,11 @@ export function Modal({
               </div>
               <label className="shared-choice">
                 <input type="checkbox" checked={shared} onChange={(e) => setShared(e.target.checked)} />
-                使用共享 App Server 配置
+                仅启用并预授权五个聊天工具
               </label>
               {shared && (
                 <p className="muted">
-                  用于向进行中的本机对话插入飞书消息。仅启用上下文查询、历史读取、发送和回复，允许免确认调用。Relay
-                  和 Codex 需连接同一个本机套接字。
+                  允许免确认调用上下文、历史、提问、发送和回复工具。该配置不会改变会话的接管状态。
                 </p>
               )}
               {token ? (
@@ -649,6 +852,13 @@ export function Modal({
                 </div>
               )}
               {permissions}
+              <p className="muted">
+                {resident
+                  ? '常驻独占已开启。接管后可随时从飞书插话。要在 Codex App 中直接操作，请先暂停绑定。'
+                  : data.desktopQueue
+                    ? '按需模式下可直接使用 Codex App。App 占用时消息会排队并沿用该会话的权限，回信需要桌面端 MCP。'
+                    : '按需模式下可直接使用 Codex App。当前环境未启用桌面端排队。'}
+              </p>
               <div className="actions">
                 <button type="button" onClick={close}>
                   取消

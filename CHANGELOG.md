@@ -1,5 +1,19 @@
 # Relay 版本记录
 
+## 1.1.0
+
+在「会话绑定」页顶部切换本机工作模式。开关对本机全部绑定生效，无需重启，重启后保留选择。切换不会改变绑定权限，已暂停的绑定保持暂停。
+
+- **按需模式（默认）** 保留 rc.4 的行为。Relay 工作时优先使用 Steer 插话，Codex App 占用会话时默认使用原生 Queue。排队消息沿用 App 会话的权限，回信需要桌面端 MCP。
+- **常驻独占（可选）** 所有启用的绑定共用一个 Relay App Server。接管后，飞书 @ 可随时插入当前工作，不回退到 Queue。接管期间无法从 Codex App 直接操作对应会话。暂停单条绑定可在本轮结束后释放它，关闭开关可交还全部会话。
+- **接管状态与恢复** 管理页显示每条绑定的接管状态。遇到占用会自动重试，也可手动重试。macOS 支持查看占用进程并人工确认强制结束，操作会中断该进程上的所有会话。
+
+### 安装与升级
+
+下载 **`Relay-1.1.0.zip`** 和同名 `.sha256` 校验文件。解压后进入 `Relay` 目录，执行 `npm ci --omit=dev --ignore-scripts`。首次使用请按[安装指南](https://github.com/RyanXinOne/codex-feishu-relay/blob/v1.1.0/README.md)接入。
+
+从 rc.4 升级前，先等工作和审批结束，核对桌面端队列。保留本机配置和数据目录，更新后重启 Relay。已有绑定和桌面端 MCP 配置可继续使用，无需重新发布飞书应用。详见[升级指南](https://github.com/RyanXinOne/codex-feishu-relay/blob/v1.1.0/docs/upgrading.md)。
+
 ## 1.0.0-rc.4
 
 - 管理页左上角显示正在运行的 Relay 版本号。

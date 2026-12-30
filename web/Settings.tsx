@@ -17,8 +17,12 @@ export function Settings({ data, editAccess }: { data: Overview; editAccess: () 
         <div className="body">
           <div className="hint">
             <Server />
-            独立执行时，现有和新建绑定都跟随本机默认权限。可在绑定详情单独更改。
-            {data.desktopQueue ? '桌面端占用会话时，来信排队并沿用桌面端权限。' : '桌面端排队已关闭。'}
+            <span>
+              Relay 独立执行时默认使用本机权限，可在绑定详情中单独更改。
+              {data.deliveryMode === 'onDemand' &&
+                data.desktopQueue &&
+                '排队消息沿用 Codex App 中对应会话的权限。'}
+            </span>
           </div>
           <p>
             本机机器人由 <code>relay.json</code>{' '}
@@ -74,7 +78,11 @@ export function Settings({ data, editAccess }: { data: Overview; editAccess: () 
           </div>
           <div className="body">
             <div>
-              同一台电脑配置一次即可。Codex 按当前会话选择对应机器人和群聊或话题，未绑定的会话无法发送。
+              {data.deliveryMode === 'resident'
+                ? '常驻独占模式自动加载 MCP，无需配置桌面端。接管期间无法从 Codex App 直接操作会话。'
+                : data.desktopQueue
+                  ? '按需模式下，Codex App 处理排队消息时需要此配置才能读取图片、提问和回复飞书。可运行 npm run mcp:install，或展开配置手动安装。'
+                  : '当前环境未启用桌面端排队。使用 Codex App 主动向飞书发消息时需要此配置。'}
             </div>
             {shown && (
               <>

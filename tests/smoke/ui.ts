@@ -49,9 +49,12 @@ try {
     ])
   }
   await checkModels()
+  const toggle = page.getByRole('switch', { name: '常驻独占' })
+  assert.equal(await toggle.isChecked(), false)
+  assert.equal(await page.locator('.diagram').getByText('已启用', { exact: true }).count(), 3)
   // Only render documentation with the temporary test database and inert adapter.
   if (process.argv.includes('--docs')) {
-    await page.setViewportSize({ width: 1380, height: 720 })
+    await page.setViewportSize({ width: 1380, height: 800 })
     await page.screenshot({ path: 'docs/console.png', animations: 'disabled', fullPage: true })
     await page.setViewportSize({ width: 1440, height: 1000 })
   }
@@ -80,6 +83,9 @@ try {
     const status = page.locator('.diagram .led').filter({ hasText: approval ? '待审批' : '待回答' })
     await status.waitFor()
     assert.doesNotMatch(await page.locator('body').innerText(), /仅飞书可见的问题/)
+    await toggle.click()
+    assert.ok(await button('开启常驻独占').isDisabled())
+    await close()
     await status.click()
     await page
       .locator('dialog')
@@ -185,8 +191,16 @@ try {
   await page.locator('.diagram').waitFor()
 
   await page.getByText('待回信', { exact: true }).click()
-  await page.getByText(/消息已交给 Codex 队列/).waitFor()
+  await page
+    .locator('dialog')
+    .getByText(/已进入 Codex 原生队列/)
+    .waitFor()
   await close()
+  await toggle.click()
+  assert.ok(await button('开启常驻独占').isDisabled())
+  await page.getByLabel(/已在 Codex App 中核对/).check()
+  assert.ok(await button('开启常驻独占').isEnabled())
+  await button('取消').click()
   await app.bridge.invoke(
     readFileSync(app.desktopKeyFile, 'utf8'),
     'relay_reply',
@@ -196,6 +210,69 @@ try {
   await page.reload()
   await page.locator('.diagram').waitFor()
   assert.equal(await page.getByText('待回信', { exact: true }).count(), 0)
+  await toggle.click()
+  await page
+    .locator('dialog')
+    .getByText(/直接插入当前工作/)
+    .waitFor()
+  await page
+    .locator('dialog')
+    .getByText(/无法在 Codex App\s*中直接操作这些会话/)
+    .waitFor()
+  if (process.argv.includes('--docs'))
+    await page.locator('dialog').screenshot({ path: 'docs/resident.png', animations: 'disabled' })
+  await button('取消').click()
+  assert.equal(app.bridge.store.deliveryMode(), 'onDemand')
+  await toggle.click()
+  await button('开启常驻独占').click()
+  await page.locator('dialog').waitFor({ state: 'detached' })
+  assert.equal(app.bridge.store.deliveryMode(), 'resident')
+  await page.reload()
+  await page.locator('.diagram').waitFor()
+  assert.equal(await toggle.isChecked(), true)
+  assert.equal(await page.locator('.diagram').getByText('已接管', { exact: true }).count(), 3)
+  // Intercept only the disposable dashboard's HTTP responses to exercise
+  // the dangerous-action UI without signalling any operating-system process.
+  let requested = false
+  await page.route('**/api/overview', async (route) => {
+    const response = await route.fetch()
+    const data = await response.json()
+    data.takeover[data.links[0].id] = { state: 'waiting', detail: '测试进程占用' }
+    await route.fulfill({ response, json: data })
+  })
+  await page.route('**/api/action', async (route) => {
+    const op = route.request().postDataJSON().op
+    if (op === 'inspectWriter')
+      await route.fulfill({
+        json: {
+          pid: 42,
+          started: 'fixture',
+          threads: 3,
+          executable: '/fake/codex',
+          bindings: [],
+          expires: Date.now() + 30000,
+          ticket: 'preview',
+        },
+      })
+    else {
+      if (op === 'stopWriter') requested = true
+      await route.continue()
+    }
+  })
+  await page.reload()
+  await page.getByText('等待释放', { exact: true }).click()
+  await button('查看占用进程').click()
+  await page.getByText(/持有 3 个会话/).waitFor()
+  assert.ok(await button('强制结束进程').isDisabled())
+  await page.getByLabel(/我确认可以中断/).check()
+  assert.ok(await button('强制结束进程').isEnabled())
+  await button('取消').click()
+  assert.equal(requested, false)
+  await close()
+  await page.unroute('**/api/action')
+  await page.unroute('**/api/overview')
+  await page.reload()
+  await page.locator('.diagram').waitFor()
   await button('列表视图').click()
   await button('新建绑定').click()
   await button('确认绑定').click()
@@ -208,7 +285,7 @@ try {
   await button('MCP 配置').click()
   await button('生成并替换旧凭证').click()
   await page.locator('pre').waitFor()
-  const shared = page.getByLabel('使用共享 App Server 配置')
+  const shared = page.getByLabel('仅启用并预授权五个聊天工具')
   assert.doesNotMatch(await page.locator('pre').innerText(), /approval_mode/)
   await shared.check()
   const toml = await page.locator('pre').innerText()
@@ -221,7 +298,7 @@ try {
   await card.getByText('已暂停').waitFor()
   await card.click()
   await button('启用').click()
-  await card.getByText('已启用').waitFor()
+  await card.getByText('已接管').waitFor()
   await card.click()
   await button('解除绑定').click()
   await button('确认解除').click()
@@ -322,6 +399,18 @@ try {
   transport.topicPage = originalPage
   await button('接入配置').click()
   await page.locator('.app-row').first().waitFor()
+  assert.equal(await toggle.count(), 0)
+  await button('会话绑定').click()
+  assert.equal(await toggle.isChecked(), true)
+  await toggle.click()
+  await button('切回按需模式').click()
+  await page.locator('dialog').waitFor({ state: 'detached' })
+  assert.equal(await toggle.isChecked(), false)
+  assert.equal(app.bridge.store.deliveryMode(), 'onDemand')
+  await button('接入配置').click()
+  await page.locator('.app-row').first().waitFor()
+  assert.equal(await toggle.count(), 0)
+  console.log('UI: switch only on bindings page, opt in, reload and global release OK')
   await button('查看配置').click()
   const desktop = await page.locator('pre').innerText()
   assert.match(desktop, /RELAY_DESKTOP_KEY_FILE/)
@@ -371,6 +460,7 @@ try {
   await button('打开导航').click()
   await button('接入配置').click()
   await page.locator('.app-row').first().waitFor()
+  assert.equal(await toggle.count(), 0)
   await button('查看配置').click()
   await fit()
   await button('打开导航').click()

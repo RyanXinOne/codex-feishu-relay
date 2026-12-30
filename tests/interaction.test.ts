@@ -444,12 +444,16 @@ test('a direct group decision cannot select between concurrent approvals', async
   assert.deepEqual(results, [{ decision: 'decline' }, { decision: 'accept' }])
 })
 
-test('direct @ preserves free text and caller for Codex across group, topic, human and bot replies', async () => {
+test('direct @ preserves free text and caller for Codex across group, topic, human and bot replies', async (t) => {
+  const release = Promise.withResolvers<string>()
+  t.after(() => {
+    release.resolve('')
+  })
   let turns = 0
   const { bridge, link, other, key, posts } = setup(async (_c, _k, _invoke, _signal, _r, external) => {
     turns++
-    external('queue')
-    return ''
+    external()
+    return release.promise
   })
   const group = envelope(bot, 'ou_author', '原群来信')
   const thread = envelope(
@@ -461,7 +465,8 @@ test('direct @ preserves free text and caller for Codex across group, topic, hum
     'oc_team',
     topic.threadId
   )
-  await Promise.all([bridge.receive(app, group), bridge.receive(app, thread)])
+  void Promise.all([bridge.receive(app, group), bridge.receive(app, thread)])
+  await tick()
   const ask = (id: string, session: string) =>
     bridge.invoke(
       key,
@@ -501,14 +506,19 @@ test('direct @ preserves free text and caller for Codex across group, topic, hum
   assert.equal(turns, 2)
 })
 
-test('one follow-up can address several business questions without opening an extra turn', async () => {
+test('one follow-up can address several business questions without opening an extra turn', async (t) => {
+  const release = Promise.withResolvers<string>()
+  t.after(() => {
+    release.resolve('')
+  })
   let turns = 0
   const { bridge, link, send, posts, key } = setup(async (_c, _t, _i, _s, _r, external) => {
     turns++
-    external('queue')
-    return ''
+    external()
+    return release.promise
   })
-  await send('检查', 'user', 'ou_owner', 'om_request')
+  void send('检查', 'user', 'ou_owner', 'om_request')
+  await tick()
   const answers = Promise.all(
     ['查哪个环境？', '查什么？'].map((question) =>
       bridge.invoke(key, 'relay_ask', { messageId: 'om_request', question }, link.session.id)
@@ -623,12 +633,17 @@ test('two pending approvals in a topic cannot be decided by guessing the referen
   assert.deepEqual(answers, [{ decision: 'decline' }, { decision: 'accept' }])
 })
 
-test('two simultaneous relay_ask calls receive the correct answers in reverse order', async () => {
-  const { bridge, link, send, posts, key, quote } = setup(async (_c, _t, _i, _s, _r, external) => {
-    external('queue')
-    return ''
+test('two simultaneous relay_ask calls receive the correct answers in reverse order', async (t) => {
+  const release = Promise.withResolvers<string>()
+  t.after(() => {
+    release.resolve('')
   })
-  await send('检查', 'user', 'ou_requester', 'om_first')
+  const { bridge, link, send, posts, key, quote } = setup(async (_c, _t, _i, _s, _r, external) => {
+    external()
+    return release.promise
+  })
+  void send('检查', 'user', 'ou_requester', 'om_first')
+  await tick()
   const ask = (question: string) =>
     bridge.invoke(key, 'relay_ask', { messageId: 'om_first', question }, link.session.id)
   const a = ask('检查什么？'),
@@ -641,12 +656,17 @@ test('two simultaneous relay_ask calls receive the correct answers in reverse or
   assert.deepEqual(await b, { status: 'answered', messageId: 'om_first', answer: '先看预发环境' })
 })
 
-test('topic root-only answer resumes a single business question without granting any permission', async () => {
-  const { bridge, link, send, posts, key, quote } = setup(async (_c, _t, _i, _s, _r, external) => {
-    external('queue')
-    return ''
+test('topic root-only answer resumes a single business question without granting any permission', async (t) => {
+  const release = Promise.withResolvers<string>()
+  t.after(() => {
+    release.resolve('')
   })
-  await send('确认', 'user', 'ou_requester', 'om_topic')
+  const { bridge, link, send, posts, key, quote } = setup(async (_c, _t, _i, _s, _r, external) => {
+    external()
+    return release.promise
+  })
+  void send('确认', 'user', 'ou_requester', 'om_topic')
+  await tick()
   const answer = bridge.invoke(
     key,
     'relay_ask',
@@ -766,16 +786,21 @@ test('native multi-question answers preserve option labels and text from an app 
   )
   assert.equal(bridge.questions.state(link.id), undefined)
 })
-test('queued MCP relay_ask resumes in place, limited to its original message and never creates approvals', async () => {
+test('in-turn MCP relay_ask resumes in place, limited to its original message and never creates approvals', async (t) => {
+  const release = Promise.withResolvers<string>()
+  t.after(() => {
+    release.resolve('')
+  })
   let submitted = 0
   const { bridge, key, link, posts, send, other, quote } = setup(
     async (_c, _t, _inv, _s, _r, external) => {
-      external('queue')
+      external()
       submitted++
-      return ''
+      return release.promise
     }
   )
-  await send('核对', 'bot', 'ou_requester', 'om_incoming')
+  void send('核对', 'bot', 'ou_requester', 'om_incoming')
+  await tick()
   const args = { messageId: 'om_incoming', question: '检查哪些？', options: ['订单', '客户'] }
   await assert.rejects(bridge.invoke(key, 'relay_ask', args, other.session.id))
   await assert.rejects(bridge.invoke(key, 'relay_ask', { ...args, approval: true }, link.session.id))

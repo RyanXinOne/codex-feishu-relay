@@ -101,6 +101,7 @@ test('current mentions are trusted without identity checks, history and desktop 
     assert.match(input.instruction, /其他本机 Codex 会话/)
     assert.match(input.instruction, /仅作背景/)
     assert.match(input.instruction, /Full Access/)
+    assert.doesNotMatch(forward(c), /codex queue|desktopInstruction/)
     const queued = JSON.parse(forward(c, 'queue'))
     assert.match(queued.instruction, /当前用户指令/)
     assert.match(queued.desktopInstruction, /沿用此会话实际权限/)

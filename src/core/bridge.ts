@@ -3,6 +3,7 @@ import { z } from 'zod'
 import {
   check,
   safeError,
+  Problem,
   toolInput,
   messageIdSchema as messageId,
   threadIdSchema,
@@ -72,6 +73,9 @@ export type Run = (
   externalMcp: (mode?: 'queue') => void,
   interaction?: Interaction
 ) => Promise<string>
+// The user was notified that a mention was not submitted. Keep the previous
+// history checkpoint and don't mistake the notice for a failed MCP reply.
+export class NotSubmitted extends Problem {}
 type Grant = {
   end: AbortController
   linkId: string
@@ -196,6 +200,8 @@ export class Bridge {
   private grants = new Map<string, Grant>()
   private channels = new Map<string, Channel>()
   private desktop = new Map<string, Map<string, DesktopReply>>()
+  onBindingsChanged?: () => void
+  readonly draining = new Set<string>()
   private desktopKey?: string
   private history: HistoryReader
   private media: Attachments
@@ -254,26 +260,50 @@ export class Bridge {
     }
     this.route(link)
     this.store.bind(link, scope.rootId)
+    this.onBindingsChanged?.()
     return link
   }
+  working(id: string) {
+    return this.channels.has(id) || this.draining.has(id) || !!this.questions.state(id)
+  }
+  destinations() {
+    return this.store.links().flatMap((link) => {
+      const d = link.enabled && this.destination(link)
+      return d ? [d] : []
+    })
+  }
   change(id: string, enabled?: boolean) {
+    check(!enabled || !this.draining.has(id), '该绑定正在收尾，请等待释放完成')
     this.store.change(id, enabled)
-    if (!enabled) this.stop(id)
+    const active = this.channels.get(id)?.active
+    // Persist the pause immediately. Only the existing turn may finish and
+    // receive answers to outstanding questions. A deletion still revokes it.
+    if (enabled === false && this.onBindingsChanged && active) {
+      this.draining.add(id)
+      void active.done.finally(() => {
+        if (this.draining.delete(id)) {
+          this.stop(id)
+          this.onBindingsChanged?.()
+        }
+      })
+    } else if (!enabled) this.stop(id)
+    this.onBindingsChanged?.()
   }
   // A steer shares the running turn's policy. Never switch it halfway through
   // a delivery, even while history is loading or a question is being answered.
   private checkIdle(link: Link) {
     const channel = this.channels.get(link.id)
     check(
-      !link.enabled ||
+      (!link.enabled && !this.draining.has(link.id)) ||
         ((!channel || channel.controller.signal.aborted) && !this.questions.state(link.id)),
-      '有受影响的绑定正在工作。请等本轮结束，或先暂停该绑定再修改权限。'
+      '有受影响的绑定正在工作。请等本轮结束后再修改权限。'
     )
   }
   setDefaultAccess(access: Access) {
     if (this.store.defaultAccess() === access) return
     for (const link of this.store.links()) if (!link.access) this.checkIdle(link)
     this.store.setDefaultAccess(access)
+    this.onBindingsChanged?.()
   }
   setAccess(id: string, access?: Access) {
     const link = this.store.link(id)
@@ -281,10 +311,12 @@ export class Bridge {
     const fallback = this.store.defaultAccess()
     if ((link.access ?? fallback) !== (access ?? fallback)) this.checkIdle(link)
     this.store.setAccess(id, access)
+    this.onBindingsChanged?.()
   }
   private stop(id: string) {
     this.questions.cancel(id)
     this.channels.get(id)?.controller.abort()
+    this.draining.delete(id)
     this.desktop.delete(id)
     this.history.forget(id)
     this.media.forget(id)
@@ -295,6 +327,7 @@ export class Bridge {
   close() {
     this.questions.cancel()
     for (const id of this.channels.keys()) this.stop(id)
+    this.draining.clear()
     this.desktop.clear()
     this.desktopKey = undefined
     this.media.close()
@@ -362,7 +395,7 @@ export class Bridge {
       }
       return
     }
-    if (!link.enabled) return
+    if (!link.enabled && !this.draining.has(link.id)) return
     const destination = this.destination(link)
     if (!destination) return
     if (topic) {
@@ -397,7 +430,7 @@ export class Bridge {
         if (!consumed && current?.enabled && this.destination(current)?.access === destination.access)
           return this.enqueue(destination, message)
       })
-    if (!handled) return this.enqueue(destination, message)
+    if (!handled && link.enabled) return this.enqueue(destination, message)
   }
   private enqueue(destination: Destination, message: Incoming) {
     const { link } = destination
@@ -579,7 +612,8 @@ export class Bridge {
       if (!active.failedInsert) this.errors.delete(linkId)
       return answer
     } catch (e) {
-      if (!signal.aborted) this.errors.set(linkId, safeError(e))
+      if (!signal.aborted && !(e instanceof NotSubmitted && grant.sent))
+        this.errors.set(linkId, safeError(e))
     } finally {
       grant.end.abort()
       if (!queued?.confirmed) {
@@ -635,7 +669,7 @@ export class Bridge {
           : undefined
         : this.store.authorize(token)
     const link = temporary ? this.store.link(temporary.linkId) : authorize()
-    check(link?.enabled, 'MCP 凭证无效或绑定已暂停')
+    check(link && (link.enabled || (temporary && this.draining.has(link.id))), 'MCP 凭证无效或绑定已暂停')
     const active = this.channels.get(link.id)?.active?.grant
     const grant = temporary ?? (active?.shared ? active : undefined)
     const valid = () =>

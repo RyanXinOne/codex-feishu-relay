@@ -43,6 +43,11 @@ for (const name of Object.keys(descriptions) as Tool[]) {
           content: [{ type: 'text' as const, text: '缺少 Codex 会话 ID，无法确定飞书绑定。' }],
           isError: true,
         }
+      // The resident process reuses one MCP per binding. Identify the turn
+      // using the runtime envelope, never model-provided arguments.
+      const meta = extra._meta?.['x-codex-turn-metadata'] as Record<string, unknown> | undefined
+      const turnId =
+        meta?.thread_id === threadId && typeof meta?.turn_id === 'string' ? meta.turn_id : undefined
       const response = await fetch('http://127.0.0.1:' + port + '/mcp/tool', {
         method: 'POST',
         redirect: 'error',
@@ -55,7 +60,7 @@ for (const name of Object.keys(descriptions) as Tool[]) {
           Authorization: 'Bearer ' + token,
           'X-Relay-Content': 'multimodal',
         },
-        body: JSON.stringify({ tool: name, args, threadId }),
+        body: JSON.stringify({ tool: name, args, threadId, turnId }),
       })
       if (response.ok && response.headers.get('x-relay-content') === 'multimodal')
         return { content: (await response.json()).content, isError: false }

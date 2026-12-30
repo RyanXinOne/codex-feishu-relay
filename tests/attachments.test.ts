@@ -173,6 +173,7 @@ test('live and incremental images are native Codex input; files and videos stay 
   )
   assert.equal(input.length, 3)
   assert.equal(JSON.parse(forward(c)).message.content, JSON.stringify(rich))
+  assert.doesNotMatch(forward(c), /base64|data:image/)
   assert.doesNotMatch(forward(c, 'queue'), /base64|data:image/)
   assert.equal((await sharp(items[0].preview!).metadata()).width, 1600)
   assert.deepEqual(readFileSync(items[0].path!), png)
@@ -247,6 +248,22 @@ test('queued metadata stays with its individual @, context never eagerly downloa
   assert.equal((await mcpContent(await lookup(10))).filter((c) => c.type === 'image').length, 1)
   assert.ok(downloads.every((ref) => ref.kind === 'image'))
   await assert.rejects(bridge.invoke(key, 'relay_context', { messageId: 'om_5' }, demoSessions[1].id))
+})
+
+test('in-turn metadata stays with its own @, context never eagerly downloads files or video', async (t) => {
+  const images: number[] = []
+  const { key, rows, bridge, send, downloads, link } = fixture(t, async (c, _k, invoke) => {
+    const content = await mcpContent(await invoke('relay_context', { messageId: c.message.messageId }))
+    images.push(content.filter((item) => item.type === 'image').length)
+    return 'ok'
+  })
+  rows.push(row(1, 'image', picture), row(2, 'media', video))
+  await send(5)
+  await send(10)
+  assert.deepEqual(images, [2, 1])
+  assert.ok(downloads.every((ref) => ref.kind === 'image'))
+  for (const id of [demoSessions[1].id, link.session.id])
+    await assert.rejects(bridge.invoke(key, 'relay_context', { messageId: 'om_5' }, id))
 })
 
 test('download and decode failures stay local to each attachment and retry succeeds without leaking raw SDK errors', async (t) => {

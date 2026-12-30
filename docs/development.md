@@ -11,7 +11,7 @@
 | `src/local.ts`、`src/model.ts` | 本机路径、端口及各模块共用的类型和输入校验 |
 | `src/core/` | `bridge.ts` 按位置路由和投递，`questions.ts` 处理问答与审批，`store.ts` 持久化绑定和同步位置 |
 | `src/feishu/` | `transport.ts` 管理长连接和开放接口，`history.ts` 和 `topics.ts` 负责补读和话题查找，`resources.ts` 与 `attachments.ts` 提取附件引用、下载和生成预览，`provision.ts` 和 `credentials.ts` 负责应用配对与凭证 |
-| `src/codex/` | `runtime.ts` 管理 App Server、Steer 和 Queue，`models.ts` 读取绑定会话的模型和思考强度，`native.ts` 和 `intent.ts` 处理原生交互与自然语言审批，`config.ts` 生成 MCP 配置 |
+| `src/codex/` | `resident.ts` 管理会话订阅和按会话分发事件，`writer.ts` 核验外部进程和人工确认，`runtime.ts` 实现 App Server 连接和 Steer，`native.ts` 与 `intent.ts` 处理提问和审批。 |
 | `web/` | 管理台入口、会话绑定视图、弹窗、话题选择、接入指南和设置。`shared.tsx` 提供共享组件、样式标记和 API 请求 |
 | `scripts/` | 用户安装向导、自检、桌面端注册、手动配对、前端构建及发布 |
 | `tests/`、`tests/smoke/` | 单元测试、临时数据和隔离的多进程联调 |
@@ -19,7 +19,7 @@
 
 每个机器人按 App ID 和租户接收消息。普通群使用群 ID 匹配，话题同时匹配群 ID 和话题 ID。已绑定位置的真实 @ 经过问答与审批处理后，补齐本位置前文，交给 Codex。MCP 根据凭证和会话定位绑定，再由飞书适配器发回。详见[运行机制](feasibility.md)和[桌面接入实测](desktop-integration.md)。
 
-控制台通过已鉴权的 `/api/overview` 获取服务版本和绑定信息。服务按会话 ID 调用 `thread/read`，设置 `includeTurns: false`，仅读取结果中的 `model` 和 `reasoningEffort` 用于展示。查询不会执行 `thread/resume`，也不会把模型配置写入绑定。多个绑定复用一个只读连接，停止刷新 15 秒后断开。
+控制台通过已鉴权的 `/api/overview` 获取服务版本和绑定信息。服务按会话 ID 调用 `thread/read`，设置 `includeTurns: false`，仅读取结果中的 `model` 和 `reasoningEffort` 用于展示。查询不会执行 `thread/resume`，也不会把模型配置写入绑定。按需模式下，多个绑定复用一个只读连接，停止刷新 15 秒后断开。常驻独占下，查询复用负责接管的 App Server。工作模式由本机管理接口切换，按需模式不创建常驻进程。
 
 ## 源码安装
 
@@ -39,12 +39,13 @@ npm test
 | 命令 | 前置条件与验证内容 |
 | --- | --- |
 | `npm run check` | TypeScript 类型检查 |
-| `npm test` | 临时数据库、首次配对、配置保护、文档权限一致性、会话隔离、历史、图片、按需下载、队列、问答和审批 |
+| `npm test` | 临时数据库、首次配对、配置保护、文档权限一致性、会话隔离、历史、图片、按需下载、接管、问答和审批 |
 | `npm run smoke:install` | 本机 CLI、临时数据目录、模拟飞书。验证首次配对、管理页、MCP 注册、重复安装和冲突处理 |
 | `npm run smoke:ui` | 本机安装 Chrome。通过临时管理页验证登录、动态群组、话题搜索、切换机器人、绑定和移动布局 |
 | `npm run smoke:ui -- --docs` | 使用测试数据重新生成管理台截图，避免真实群信息出现在文档里 |
 | `npm run smoke:team` | 两个本机进程和模拟飞书，测试跨机器人收发与隔离 |
 | `npm run smoke:codex` | 本机 Codex CLI、隔离的 HOME 和本地模拟模型。验证实际协议，包括 Full Access 下的临时工作区外读写和本机 HTTP 请求 |
+| `npm run smoke:resident` | 隔离数据目录，验证默认按需、切换模式、写入冲突、三条并发 Steer、按绑定释放和进程恢复。在 macOS 只对测试自行创建的临时进程验证人工结束流程。 |
 | `npm run probe:desktop` | macOS 桌面端内置 Codex 可执行文件、独立 CLI 和本机 Unix 套接字。若安装目录不同可设置 `RELAY_DESKTOP_CODEX_BIN` |
 
 协议测试只与本地响应流和模拟飞书通信。不会向真实群发消息，也不会取得真实桌面会话的写入权。真实双机器人联调、租户策略、外部群限制及应用审批仍需在实际企业环境验收。

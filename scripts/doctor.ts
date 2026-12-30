@@ -33,11 +33,11 @@ function doctor() {
       '支持 App Server',
       '请更新 Codex CLI 以支持 App Server。'
     )
-    if (process.env.RELAY_DESKTOP_QUEUE !== '0')
-      report(
-        !!cli(['queue', '--help'])?.includes('--thread'),
-        '支持原生 Queue',
-        '请更新 Codex CLI 以支持 codex queue。'
+    if (process.env.RELAY_DESKTOP_QUEUE !== '0' && !process.env.RELAY_CODEX_SOCKET)
+      console.log(
+        cli(['queue', '--help'])?.includes('--thread')
+          ? '✓ 按需模式支持原生 Queue'
+          : '○ 按需模式缺少 codex queue，需更新 CLI 才能向桌面端排队。常驻独占不使用队列。'
       )
   }
   const settings = localSettings()
@@ -76,12 +76,12 @@ function doctor() {
     }
   }
   if (!existsSync(settings.desktopKeyFile))
-    console.log('○ 尚未生成桌面端凭证。首次运行 npm start 后再配置 MCP。')
+    console.log('○ 尚未生成桌面端凭证。首次运行 npm start 后可配置桌面端 MCP。')
   else if (version && desktopMatches(settings))
     console.log('✓ 桌面端 MCP 的启动路径、端口、凭证路径和工具列表匹配')
   else
     console.log(
-      '○ 未检测到匹配的桌面端 MCP。首次安装请运行 npm run mcp:install，已有配置请在「接入配置」核对。'
+      '○ 未检测到匹配的桌面端 MCP。按需模式下排队回信需要运行 npm run mcp:install。常驻独占自动加载 MCP。'
     )
   console.log('本机自检不收发飞书消息。请在「接入配置」确认已连接，再按 README 验收。')
 }

@@ -12,6 +12,39 @@ import {
   modelLabel,
 } from './shared.tsx'
 
+export function ModeControl({ data, toggle }: { data: Overview; toggle: () => void }) {
+  const resident = data.deliveryMode === 'resident'
+  return (
+    <section className="panel delivery-panel" aria-label="本机工作模式">
+      <div className="delivery-title">
+        <h2>本机工作模式</h2>
+        <span className={resident ? 'delivery-tag active' : 'delivery-tag'}>
+          {resident ? '常驻独占' : '按需 · rc.4 默认'}
+        </span>
+      </div>
+      <button
+        type="button"
+        className="delivery-toggle"
+        role="switch"
+        aria-label="常驻独占"
+        aria-describedby="mode-description"
+        aria-checked={resident}
+        onClick={toggle}
+      >
+        常驻独占
+        <span aria-hidden="true" />
+      </button>
+      <p id="mode-description">
+        {resident
+          ? '飞书 @ 可随时插入当前工作。接管期间无法在 Codex App 中直接操作会话。需要用 App 时，暂停对应绑定或关闭常驻独占。'
+          : data.desktopQueue
+            ? '可直接使用 Codex App。Relay 执行中可随时从飞书插话，App 占用会话时消息会排队。'
+            : '可直接使用 Codex App。Relay 执行中可随时从飞书插话。当前环境未启用桌面端排队。'}
+      </p>
+    </section>
+  )
+}
+
 function SessionLabel({ link, data }: { link: Overview['links'][number]; data: Overview }) {
   const { model, effort, fullEffort } = modelLabel(link.session)
   return (
@@ -34,6 +67,36 @@ function SessionLabel({ link, data }: { link: Overview['links'][number]; data: O
   )
 }
 
+function BindingStatus({ data, id, online }: { data: Overview; id: string; online: boolean }) {
+  const { state, detail } = data.takeover[id]
+  const issue = ['onDemand', 'queued', 'owned', 'running'].includes(state)
+    ? !online
+      ? '离线'
+      : data.errors[id]
+        ? '回复失败'
+        : ''
+    : ''
+  const color =
+    state === 'paused'
+      ? 'gray'
+      : state === 'error' || issue
+        ? 'red'
+        : state === 'waiting'
+          ? 'amber'
+          : data.waiting[id] || (state !== 'owned' && state !== 'onDemand')
+            ? 'violet'
+            : ''
+  return (
+    <span className="binding-status" title={detail}>
+      <span className={'led ' + color}>
+        <i />
+        {activity(data, id)}
+      </span>
+      {issue && <small>{issue}</small>}
+    </span>
+  )
+}
+
 export function Diagram({ data, open }: { data: Overview; open: (d: Dialog) => void }) {
   const [compact, setCompact] = useState(data.links.length > 5)
   const links = data.links
@@ -47,7 +110,6 @@ export function Diagram({ data, open }: { data: Overview; open: (d: Dialog) => v
       link,
       i,
       bot: data.bots[i],
-      failed: !!data.errors[link.id],
     }
   })
   return (
@@ -111,7 +173,14 @@ export function Diagram({ data, open }: { data: Overview; open: (d: Dialog) => v
                     ' 400 ' +
                     y
                   return (
-                    <g key={link.id} className={link.enabled ? '' : 'off'}>
+                    <g
+                      key={link.id}
+                      className={
+                        ['onDemand', 'queued', 'owned', 'running'].includes(data.takeover[link.id].state)
+                          ? ''
+                          : 'off'
+                      }
+                    >
                       <path d={path} className="base" />
                       <path d={path} className="flow" />
                     </g>
@@ -124,7 +193,7 @@ export function Diagram({ data, open }: { data: Overview; open: (d: Dialog) => v
                 <img src="/logo.svg" alt="Relay" />
               </div>
             </div>
-            {rows.map(({ link, i, bot, failed }, index) => (
+            {rows.map(({ link, i, bot }, index) => (
               <button
                 className={'pair ' + (link.enabled ? '' : 'off')}
                 key={link.id}
@@ -140,27 +209,7 @@ export function Diagram({ data, open }: { data: Overview; open: (d: Dialog) => v
                   <b />
                   <Avatar i={i} />
                   <DestinationLabel link={link} bot={bot} />
-                  <span
-                    className={
-                      'led ' +
-                      (!link.enabled
-                        ? 'gray'
-                        : bot?.state !== 'connected' || failed
-                          ? 'red'
-                          : data.waiting[link.id]
-                            ? 'violet'
-                            : '')
-                    }
-                  >
-                    <i />
-                    {!link.enabled
-                      ? '已暂停'
-                      : bot?.state !== 'connected'
-                        ? '离线'
-                        : failed
-                          ? '回复失败'
-                          : activity(data, link.id)}
-                  </span>
+                  <BindingStatus data={data} id={link.id} online={bot?.state === 'connected'} />
                 </span>
               </button>
             ))}
@@ -183,27 +232,7 @@ function Links({ data, open }: { data: Overview; open: (d: Dialog) => void }) {
             <ArrowLeftRight size={18} />
             <Avatar i={i} />
             <DestinationLabel link={link} bot={bot} />
-            <span
-              className={
-                'led ' +
-                (!link.enabled
-                  ? 'gray'
-                  : data.errors[link.id] || bot?.state !== 'connected'
-                    ? 'red'
-                    : data.waiting[link.id]
-                      ? 'violet'
-                      : '')
-              }
-            >
-              <i />
-              {!link.enabled
-                ? '已暂停'
-                : bot?.state !== 'connected'
-                  ? '离线'
-                  : data.errors[link.id]
-                    ? '回复失败'
-                    : activity(data, link.id)}
-            </span>
+            <BindingStatus data={data} id={link.id} online={bot?.state === 'connected'} />
             <ChevronRight size={17} />
           </button>
         )

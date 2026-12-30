@@ -1,6 +1,6 @@
 {
   "name": "codex-feishu-relay",
-  "version": "1.0.0-rc.4",
+  "version": "1.1.0",
   "description": "Relay • Local Feishu bridge for Codex threads",
   "license": "Apache-2.0",
   "homepage": "https://github.com/RyanXinOne/codex-feishu-relay#readme",
@@ -31,7 +31,8 @@
     "smoke:ui": "npm run build && node tests/smoke/ui.ts",
     "smoke:team": "node tests/smoke/team.ts",
     "smoke:codex": "node tests/smoke/probe.ts",
-    "probe:desktop": "node tests/smoke/probe.ts --desktop",
+    "probe:desktop": "node tests/smoke/probe.ts --desktop && node tests/smoke/resident.ts --desktop",
+    "smoke:resident": "node tests/smoke/resident.ts",
     "format": "prettier --write src scripts tests web",
     "release": "npm run check && npm test && npm run build && node scripts/release.ts"
   },

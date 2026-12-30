@@ -6,14 +6,16 @@ import { join, resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { z } from 'zod'
 import { Bridge } from './core/bridge.ts'
-import { lookup, mcpPath, runner, sessions, reviewerFor } from './codex/runtime.ts'
-import { SessionModels } from './codex/models.ts'
-import type { Bot, Session, Transport, Connection } from './model.ts'
-import type { Run } from './core/bridge.ts'
+import { mcpPath, reviewerFor, queueEnabled } from './codex/runtime.ts'
+import { Resident } from './codex/resident.ts'
+import { WriterControl } from './codex/writer.ts'
+import { onDemand } from './codex/models.ts'
+import type { Bot, Link, Transport, Connection, Takeover, DeliveryMode } from './model.ts'
 import { Feishu } from './feishu/transport.ts'
 import { mcpContent } from './feishu/attachments.ts'
 import {
   accessSchema,
+  deliveryModeSchema,
   check,
   configSchema,
   Problem,
@@ -63,11 +65,28 @@ const action = z.discriminatedUnion('op', [
       topicName: topicNameSchema.optional(),
     })
     .strict(),
+  z
+    .object({
+      op: z.literal('deliveryMode'),
+      mode: deliveryModeSchema,
+      acceptQueued: z.literal(true).optional(),
+    })
+    .strict(),
   z.object({ op: z.literal('defaultAccess'), access: accessSchema }).strict(),
   z.object({ op: z.literal('access'), id, access: accessSchema.nullable() }).strict(),
   z.object({ op: z.literal('toggle'), id, enabled: z.boolean() }),
   z.object({ op: z.literal('delete'), id }),
   z.object({ op: z.literal('token'), id }),
+  z.object({ op: z.literal('retry'), id }).strict(),
+  z.object({ op: z.literal('inspectWriter'), id }).strict(),
+  z
+    .object({
+      op: z.literal('stopWriter'),
+      id,
+      ticket: z.string().regex(/^[\w-]{43}$/),
+      confirm: z.literal(true),
+    })
+    .strict(),
 ])
 async function json(req: IncomingMessage, maxBytes = 32768) {
   check(req.headers['content-type']?.split(';')[0] === 'application/json', '仅支持 JSON')
@@ -91,10 +110,8 @@ export function createApp({ port, dir, configPath = 'relay.json' }: Options) {
     bots,
     owner,
     transport: new Feishu(bots),
-    run: runner(port),
-    list: sessions,
-    find: lookup,
-    models: new SessionModels(),
+    resident: new Resident(port),
+    classic: onDemand(port),
   })
 }
 
@@ -111,20 +128,31 @@ export function createService({
   bots,
   owner,
   transport,
-  run,
-  list,
-  find,
-  models,
+  classic,
+  resident,
+  writers = new WriterControl(),
 }: {
+  resident: Pick<
+    Resident,
+    | 'run'
+    | 'read'
+    | 'list'
+    | 'find'
+    | 'close'
+    | 'sync'
+    | 'status'
+    | 'authorize'
+    | 'pid'
+    | 'retry'
+    | 'deactivate'
+  >
+  classic: ReturnType<typeof onDemand>
+  writers?: WriterControl
   port: number
   dir: string
   bots: Bot[]
   owner?: string
   transport: Adapter
-  run: Run
-  list: (q?: string, cursor?: string) => Promise<{ items: Session[]; cursor?: string | null }>
-  find: (id: string) => Promise<Session | undefined>
-  models: Pick<SessionModels, 'read' | 'close'>
 }) {
   mkdirSync(dir, { recursive: true, mode: 0o700 })
   const adminFile = join(dir, 'admin')
@@ -144,7 +172,82 @@ export function createService({
   if (!existsSync(desktopKeyFile)) writeFileSync(desktopKeyFile, ticket(), { mode: 0o600, flag: 'wx' })
   const desktopKey = readFileSync(desktopKeyFile, 'utf8').trim()
   check(/^[a-zA-Z0-9_-]{43}$/.test(desktopKey), '桌面 MCP 凭证文件无效')
-  const bridge = new Bridge(store, bots, transport, run, desktopKey, resolve(dir))
+  let mode = store.deliveryMode()
+  let switching: Promise<void> | undefined
+  const current = () => (mode === 'resident' ? resident : classic)
+  const bridge = new Bridge(
+    store,
+    bots,
+    transport,
+    async (...args) => {
+      // A mention arriving during release follows the final, committed mode.
+      // Looking up the runner any earlier could queue into our own App Server.
+      if (switching) await switching.catch(() => {})
+      args[3].throwIfAborted()
+      return current().run(...args)
+    },
+    desktopKey,
+    resolve(dir)
+  )
+  const sync = () => resident.sync(bridge.destinations())
+  const blocked = (links: Link[]) => {
+    if (switching) return '正在释放本机会话，请稍后再切换。'
+    if (links.some((l) => bridge.working(l.id)))
+      return '有绑定正在工作或等待回答、审批。请等本轮结束后再切换。'
+  }
+  const pendingReplies = (links: Link[]) =>
+    links.filter((l) => bridge.awaitingReply(l.id)).map((l) => l.id)
+  async function changeMode(next: DeliveryMode, acceptQueued = false) {
+    check(!switching, '当前正在切换工作模式，请稍后再试。')
+    if (next === mode) return
+    const links = store.links()
+    const reason = blocked(links)
+    if (reason) throw new Problem(reason)
+    check(
+      next !== 'resident' || acceptQueued || !pendingReplies(links).length,
+      '还有桌面端消息待回信，请先核对 Codex App 中的工作和队列。'
+    )
+    writers.reset()
+    if (next === 'resident') {
+      store.setDeliveryMode(next)
+      classic.close()
+      mode = next
+      bridge.onBindingsChanged = sync
+      sync()
+      return
+    }
+
+    // Disable further subscriptions before the first await. On failure the
+    // saved mode is unchanged and all enabled subscriptions are reconciled.
+    bridge.onBindingsChanged = undefined
+    switching = resident.deactivate()
+    try {
+      await switching
+      store.setDeliveryMode(next)
+      mode = next
+    } finally {
+      switching = undefined
+      if (mode === 'resident') {
+        bridge.onBindingsChanged = sync
+        sync()
+      }
+    }
+  }
+  function status(link: Link): Takeover {
+    if (bridge.draining.has(link.id))
+      return { state: 'releasing', detail: '本轮结束后将释放会话，仍可答复本轮提问和审批。' }
+    if (switching && link.enabled) return { state: 'releasing', detail: '正在切回按需模式。' }
+    if (mode === 'resident') return resident.status(link)
+    if (!link.enabled) return { state: 'paused' }
+    if (bridge.working(link.id)) return { state: 'running' }
+    if (bridge.awaitingReply(link.id))
+      return {
+        state: 'queued',
+        detail:
+          '消息已进入 Codex 原生队列，等待桌面端通过 MCP 回信。可在 App 中查看进度，或到「接入配置」核对桌面端 MCP。',
+      }
+    return { state: 'onDemand' }
+  }
   // Query only for the selected local app. Do not poll Feishu on each dashboard refresh.
   async function roomChoices(appId: string): Promise<RoomChoices> {
     const bot = bots.find((b) => b.appId === appId)
@@ -167,15 +270,18 @@ export function createService({
   }
   async function overview(): Promise<Overview> {
     const links = store.links()
-    const settings = await models.read(links.map((l) => l.session.id))
+    const settings = await current().read(links.map((l) => l.session.id))
     return {
       version,
       owner,
       defaultAccess: store.defaultAccess(),
       links: links.map((l) => ({ ...l, session: { ...l.session, ...settings.get(l.session.id) } })),
       desktopKeyFile,
-      desktopQueue: !process.env.RELAY_CODEX_SOCKET && process.env.RELAY_DESKTOP_QUEUE !== '0',
-      awaitingReply: links.filter((l) => bridge.awaitingReply(l.id)).map((l) => l.id),
+      deliveryMode: mode,
+      modeBlocked: blocked(links),
+      awaitingReply: pendingReplies(links),
+      desktopQueue: mode === 'onDemand' && queueEnabled(process.env),
+      takeover: Object.fromEntries(links.map((link) => [link.id, status(link)])),
       waiting: Object.fromEntries(
         links.flatMap((l) => {
           const state = bridge.questions.state(l.id)
@@ -203,7 +309,7 @@ export function createService({
     const body = action.parse(input)
     switch (body.op) {
       case 'list':
-        return list(body.q, body.cursor)
+        return current().list(body.q, body.cursor)
       case 'rooms':
         return roomChoices(body.appId)
       case 'topics': {
@@ -221,7 +327,7 @@ export function createService({
             store.topicRoot(body.appId, body.chatId, thread))
           : undefined
         check(!thread || rootId, '未在当前群识别到该话题，请刷新话题列表后重新选择。')
-        const session = await find(body.sessionId)
+        const session = await current().find(body.sessionId)
         check(session, '未找到对应会话')
         return bridge.bind(
           body.appId,
@@ -236,6 +342,9 @@ export function createService({
           room
         )
       }
+      case 'deliveryMode':
+        await changeMode(body.mode, body.acceptQueued)
+        break
       case 'defaultAccess':
         bridge.setDefaultAccess(body.access)
         break
@@ -248,6 +357,29 @@ export function createService({
       case 'delete':
         bridge.change(body.id)
         break
+      case 'retry':
+      case 'inspectWriter':
+      case 'stopWriter': {
+        const link = store.link(body.id)
+        check(mode === 'resident' && !switching, '仅在常驻独占模式下可管理占用进程')
+        check(link?.enabled, '该绑定未启用')
+        if (body.op === 'retry') {
+          resident.retry(link)
+          break
+        }
+        const eligible = (pid: number) =>
+          mode === 'resident' &&
+          !switching &&
+          pid !== process.pid &&
+          pid !== resident.pid &&
+          store.link(link.id)?.enabled === true &&
+          resident.status(link).state === 'waiting'
+        check(resident.status(link).state === 'waiting', '该会话当前未被其他客户端占用')
+        if (body.op === 'inspectWriter') return writers.preview(link, store.links(), eligible)
+        await writers.confirm(link, body.ticket, eligible)
+        resident.retry(link)
+        break
+      }
       case 'token':
         return { token: store.issue(body.id) }
     }
@@ -278,12 +410,18 @@ export function createService({
         return
       }
       if (path === '/mcp/tool' && req.method === 'POST') {
-        const { args, tool, threadId } = await json(req)
+        const { args, tool, threadId, turnId } = await json(req)
         const token = req.headers.authorization?.match(/^Bearer ([a-zA-Z0-9_-]{43})$/)?.[1]
         check(token, 'MCP 鉴权失败')
         const client = new AbortController()
         res.once('close', () => client.abort())
-        const result = await bridge.invoke(token, tool, args, threadId, client.signal)
+        const result = await bridge.invoke(
+          resident.authorize(token, threadId, turnId),
+          tool,
+          args,
+          threadId,
+          client.signal
+        )
         if (
           req.headers['x-relay-content'] === 'multimodal' &&
           (tool === 'relay_history' || tool === 'relay_context')
@@ -303,11 +441,16 @@ export function createService({
     }
   })
   server.on('listening', () => {
+    if (mode === 'resident') {
+      bridge.onBindingsChanged = sync
+      sync()
+    }
     for (const bot of bots) void transport.start(bot, (id, data) => bridge.receive(id, data))
   })
   function close() {
-    models.close()
     bridge.close()
+    resident.close()
+    classic.close()
     transport.close()
     server.close(() => lock.close())
     server.closeAllConnections()

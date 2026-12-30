@@ -19,8 +19,8 @@ export function Guide() {
         ，生成 <code>relay.json</code>。
       </p>
       <p>
-        运行 <code>npm start</code>，在第二个终端执行 <code>npm run mcp:install</code>，重启桌面端。
-        已有配置可以在「接入配置」中核对。点击「新建绑定」，选择专用 Codex 会话、机器人和群。
+        运行 <code>npm start</code>，点击「新建绑定」，选择已保存的本机 Codex
+        会话、机器人和群。「会话绑定」页顶部的「常驻独占」开关控制本机所有绑定，重启后保留选择。
       </p>
       <p>
         在飞书目标群中打开「··· → 设置 → 群机器人 →
@@ -44,8 +44,14 @@ export function Guide() {
       <h3>3　直接 @ 机器人</h3>
       <pre>@机器人 订单接口支持分页吗？</pre>
       <p>
-        从飞书 @ 列表选择机器人。Relay 优先向它能访问的当前轮次插话。独立的桌面端占用会话时，消息进入
-        Codex 原生队列，当前工作结束后再处理。请在「接入配置」查看桌面端 MCP 配置，用于把回复发回飞书。
+        默认使用 rc.4 的按需模式，可直接在 Codex App 操作会话。Relay 工作时可随时插话。App
+        占用会话时默认排队，按 App 中的权限执行。请运行 <code>npm run mcp:install</code> 并在 App 中重载
+        MCP，以便排队消息回信。
+      </p>
+      <p>
+        开启常驻独占后，等状态变为「已接管」再 @
+        机器人。工作中随时补充的要求都会插入当前轮次。接管期间无法在 Codex App
+        中直接操作会话。若显示「等待释放」，请先在原客户端释放会话，Relay 会自动重试，未接管时不会排队。
       </p>
       <p>
         遇到耗时问题，建议 Codex 尽快回应，并在有重要进展时主动更新。过程反馈通常不 @ 人，正式结果优先 @
@@ -66,8 +72,8 @@ export function Guide() {
         如果还有其他审批或问题在等待，请引用对应审批消息。请勿发送密码或密钥。
       </p>
       <p>
-        桌面端接入 MCP 后，可在对应的 Codex 会话中要求它用 <code>relay_send</code> 主动发言。
-        暂停绑定会停止后续收发，已排队的消息无法撤回。
+        Codex 可通过 <code>relay_send</code> 主动向绑定位置发消息。按需模式下暂停会中断 Relay
+        执行的工作。常驻独占下暂停会让当前轮次先完成，再把会话交还给 App。
       </p>
       <a
         href="https://open.feishu.cn/document/server-docs/im-v1/message/events/receive"

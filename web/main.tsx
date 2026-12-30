@@ -15,7 +15,7 @@ import {
 } from 'lucide-react'
 import { type Overview } from '../src/model.ts'
 import { type Dialog, Brand, api, detailError } from './shared.tsx'
-import { Diagram } from './Bindings.tsx'
+import { Diagram, ModeControl } from './Bindings.tsx'
 import { Settings } from './Settings.tsx'
 import { Modal } from './Modal.tsx'
 import './style.css'
@@ -203,14 +203,26 @@ function App() {
             </div>
           </div>
           {error && <div className="error">服务连接中断，正在重试…</div>}
-          {page === 0 && Object.keys(data.contextWarnings ?? {}).length > 0 && (
-            <div className="hint">
-              <CircleAlert />
-              部分会话未能读取前文，仍会转发当前 @。请在绑定详情中查看原因。
-            </div>
+          {page === 0 && (
+            <>
+              <ModeControl
+                data={data}
+                toggle={() =>
+                  open({
+                    kind: 'mode',
+                    target: data.deliveryMode === 'resident' ? 'onDemand' : 'resident',
+                  })
+                }
+              />
+              {Object.keys(data.contextWarnings ?? {}).length > 0 && (
+                <div className="hint">
+                  <CircleAlert />
+                  部分会话未能读取前文，仍会转发当前 @。请在绑定详情中查看原因。
+                </div>
+              )}
+              <Diagram data={data} open={open} />
+            </>
           )}
-          {page === 0 && <Diagram data={data} open={open} />}
-
           {page === 1 && <Settings data={data} editAccess={() => open({ kind: 'access' })} />}
         </div>
       </main>

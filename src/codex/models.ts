@@ -1,6 +1,26 @@
-import { Rpc, readThread } from './runtime.ts'
+import { Rpc, readThread, runner, sessions, lookup } from './runtime.ts'
 import type { SessionModel } from '../model.ts'
 
+// Session discovery must not claim a writer or leave a resident client behind.
+async function query<T>(read: (rpc: Rpc) => Promise<T>) {
+  const rpc = new Rpc()
+  try {
+    await rpc.init()
+    return await read(rpc)
+  } finally {
+    rpc.close()
+  }
+}
+export function onDemand(port: number) {
+  const models = new SessionModels()
+  return {
+    run: runner(port),
+    list: (q?: string, cursor?: string) => query((rpc) => sessions(rpc, q, cursor)),
+    find: (id: string) => query((rpc) => lookup(rpc, id)),
+    read: (ids: string[]) => models.read(ids),
+    close: () => models.close(),
+  }
+}
 type Reader = Pick<Rpc, 'call' | 'init' | 'close' | 'closed'>
 const field = (value: unknown) => (typeof value === 'string' && value.trim()) || undefined
 

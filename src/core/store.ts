@@ -1,7 +1,14 @@
 import { DatabaseSync } from 'node:sqlite'
 import { createHash, randomBytes } from 'node:crypto'
 import { existsSync } from 'node:fs'
-import { check, type Access, type Link, type Topic, type HistoryPoint } from '../model.ts'
+import {
+  check,
+  type Access,
+  type DeliveryMode,
+  type Link,
+  type Topic,
+  type HistoryPoint,
+} from '../model.ts'
 
 export const ticket = () => randomBytes(32).toString('base64url')
 const digest = (key: string) => createHash('sha256').update(key).digest('hex')
@@ -87,6 +94,17 @@ export class Store {
   }
   link(id: string) {
     return read(this.db.prepare('SELECT body FROM links WHERE id=?').get(id))
+  }
+  // Existing rc.4 databases and fresh installations both start on demand.
+  deliveryMode(): DeliveryMode {
+    return this.db.prepare("SELECT 1 FROM flags WHERE name='resident'").get() ? 'resident' : 'onDemand'
+  }
+  setDeliveryMode(mode: DeliveryMode) {
+    this.db.exec(
+      mode === 'resident'
+        ? "INSERT OR IGNORE INTO flags VALUES('resident')"
+        : "DELETE FROM flags WHERE name='resident'"
+    )
   }
   defaultAccess(): Access {
     return this.db.prepare("SELECT 1 FROM flags WHERE name='default-full-access'").get()
