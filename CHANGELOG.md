@@ -1,5 +1,19 @@
 # Relay 版本记录
 
+## 1.2.0
+
+Codex 可以把工作成果直接发到飞书。比如请它「用表格汇总仿真评测，附上曲线图、MP4 回放和 CSV」，即可在原群或原话题收到一条完整的图文汇报。
+
+- **发送附件**　单发图片、MP4 视频或普通文件时使用飞书原生消息。支持自选视频封面，也能按当前绑定的附件引用发回原件。图片上限 10 MB，视频和文件上限 30 MB。
+- **富文本汇报**　使用 Markdown 排版，支持表格、列表、链接和代码块。每次可随正文附带最多 8 个附件，通过 `mention` 指定提醒对象。
+- **兼容原有流程**　沿用 `relay_send`、`relay_reply` 和 `relay_topic`，纯文本调用保持兼容。发送本机文件时，路径限定在绑定会话的工作目录内。详见[调用示例](https://github.com/RyanXinOne/codex-feishu-relay/blob/v1.2.0/docs/deployment.md#发送附件与富文本)。
+
+### 安装与升级
+
+下载 **`Relay-1.2.0.zip`** 和同名 `.sha256` 校验文件，解压后进入 `Relay` 目录，运行 `npm ci --omit=dev --ignore-scripts`。首次接入请按[安装指南](https://github.com/RyanXinOne/codex-feishu-relay/blob/v1.2.0/README.md)配置。
+
+升级时保留原绑定和工作模式，等当前工作和排队消息处理完毕后重启 Relay，并重载桌面端 Relay MCP 或重启 Codex App。上传需要应用权限 `im:resource:upload` 或 `im:resource`，仅发 Markdown 无需额外授权。详见[升级指南](https://github.com/RyanXinOne/codex-feishu-relay/blob/v1.2.0/docs/upgrading.md)。
+
 ## 1.1.0
 
 在「会话绑定」页顶部切换本机工作模式。开关对本机全部绑定生效，无需重启，重启后保留选择。切换不会改变绑定权限，已暂停的绑定保持暂停。

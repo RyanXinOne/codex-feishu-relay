@@ -126,6 +126,19 @@ test('only Feishu media fields qualify, including localized posts, never nested 
   assert.equal(parse('media', video)[0].kind, 'video')
   assert.equal(parse('image', picture)[0].kind, 'image')
   assert.equal(parse('file', file)[0].name, '检查表.csv')
+  const delivered = parse('post', {
+    content: [[picture]],
+    content_v2: [[{ tag: 'md', text: '评测结果' }], [picture], [video]],
+    files: [
+      { file_key: file.file_key, file_name: '评测.csv' },
+      { key: 'file_folder', is_folder: true },
+    ],
+  })
+  assert.deepEqual(
+    delivered.map((r) => r.key),
+    ['img_1', 'file_2', 'file_3']
+  )
+  assert.equal(delivered[2].name, '评测.csv')
   for (const type of ['text', 'interactive', 'merge_forward']) assert.deepEqual(parse(type, rich), [])
   assert.deepEqual(
     parse('post', {

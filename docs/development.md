@@ -10,7 +10,7 @@
 | `src/mcp.ts` | 稳定的 stdio MCP 入口。桌面客户端通过请求元数据提供 Codex 会话 ID |
 | `src/local.ts`、`src/model.ts` | 本机路径、端口及各模块共用的类型和输入校验 |
 | `src/core/` | `bridge.ts` 按位置路由和投递，`questions.ts` 处理问答与审批，`store.ts` 持久化绑定和同步位置 |
-| `src/feishu/` | `transport.ts` 管理长连接和开放接口，`history.ts` 和 `topics.ts` 负责补读和话题查找，`resources.ts` 与 `attachments.ts` 提取附件引用、下载和生成预览，`provision.ts` 和 `credentials.ts` 负责应用配对与凭证 |
+| `src/feishu/` | `transport.ts` 管理长连接和开放接口，`history.ts` 和 `topics.ts` 负责补读和话题查找，`resources.ts` 与 `attachments.ts` 提取附件引用、下载和生成预览，`uploads.ts` 校验并上传待发送的文件，`provision.ts` 和 `credentials.ts` 负责应用配对与凭证 |
 | `src/codex/` | `resident.ts` 管理会话订阅和按会话分发事件，`writer.ts` 核验外部进程和人工确认，`runtime.ts` 实现 App Server 连接和 Steer，`native.ts` 与 `intent.ts` 处理提问和审批。 |
 | `web/` | 管理台入口、会话绑定视图、弹窗、话题选择、接入指南和设置。`shared.tsx` 提供共享组件、样式标记和 API 请求 |
 | `scripts/` | 用户安装向导、自检、桌面端注册、手动配对、前端构建及发布 |

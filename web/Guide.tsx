@@ -13,6 +13,10 @@ export function Guide() {
       <pre>im:message.group_at_msg.include_bot:readonly{'\n'}im:message:send_as_bot</pre>
       <p>自动补齐前文和 relay_history 需要飞书群历史读取权限。权限不足时仍会转发本次 @。</p>
       <pre>im:message:readonly{'\n'}im:message.group_msg</pre>
+      <p>
+        发送图片、视频和文件需开通 <code>im:resource:upload</code>。已有 <code>im:resource</code>{' '}
+        的应用可直接使用。纯文字和 Markdown 富文本沿用发消息权限。
+      </p>
       <h3>2　选择受信任的会话</h3>
       <p>
         应用发布后，把机器人加入内部测试群。首次安装时，在向导等待期间发送 <code>@机器人 /relay-id</code>
@@ -64,6 +68,10 @@ export function Guide() {
       <p>
         可以先发图片、视频或文件，再在同一群聊或话题里 @ 机器人。图片会随消息和前文提供给 Codex，
         视频和文件按需下载。单独发附件不会唤起会话。下载的原件会暂存在本机。
+      </p>
+      <p>
+        也可以请 Codex 把工作目录里的成果发回来，例如「把评测结果整理成表格，附上曲线图、仿真视频和
+        CSV」。图片上限 10 MB，MP4 视频和文件上限 30 MB。其他视频格式可作为文件发送。
       </p>
       <h3>4　回答问题与审批</h3>
       <p>

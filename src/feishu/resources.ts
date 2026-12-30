@@ -44,10 +44,17 @@ export function resources(messageId: string, type: string, raw: string): Resourc
   if (type !== 'post') add(type, body)
   else {
     const post = body?.post ?? body
-    for (const part of [post, ...Object.values(post ?? {})] as { content?: unknown }[]) {
-      if (!Array.isArray(part?.content)) continue
-      for (const line of part.content)
-        if (Array.isArray(line)) for (const node of line) add(node?.tag, node)
+    type Post = { content?: unknown; content_v2?: unknown; files?: unknown }
+    for (const part of [post, ...Object.values(post ?? {})] as Post[]) {
+      for (const rows of [part?.content, part?.content_v2]) {
+        if (!Array.isArray(rows)) continue
+        for (const line of rows) if (Array.isArray(line)) for (const node of line) add(node?.tag, node)
+      }
+      if (Array.isArray(part?.files)) {
+        for (const f of part.files)
+          if (f && !f.is_folder)
+            add('file', { file_key: f.key ?? f.file_key, file_name: f.name ?? f.file_name })
+      }
     }
   }
   return [...out.values()]

@@ -111,6 +111,8 @@ try {
     await steps.waitFor()
     await checkExample('机器人')
     const guide = await page.locator('.guide').innerText()
+    assert.match(guide, /im:resource:upload/)
+    assert.match(guide, /MP4 视频和文件上限 30 MB/)
     assert.match(guide, /@机器人 订单接口支持分页吗？/)
     for (const bot of app.bridge.bots) assert.ok(!guide.includes(bot.name))
     assert.match(guide, /不会在飞书回复、启动 Codex 或自动绑定/)

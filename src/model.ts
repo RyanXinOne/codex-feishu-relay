@@ -1,3 +1,4 @@
+import type { ReadStream } from 'node:fs'
 import { z } from 'zod'
 
 const alias = z
@@ -197,12 +198,16 @@ export type Overview = {
 }
 export type Receipt = { messageId: string; threadId?: string }
 export type Mention = { openId: string; name?: string }
+export type Upload = { kind: Resource['kind']; name: string; stream: ReadStream }
+export type Uploaded = { kind: Resource['kind']; key: string; coverKey?: string }
+export type Outgoing = string | { text?: string; markdown?: string; attachments: Uploaded[] }
 export interface Transport {
   resource?(dest: Destination, ref: Resource, signal: AbortSignal): AsyncIterable<Uint8Array>
+  upload?(dest: Destination, file: Upload, signal: AbortSignal): Promise<string>
   listHistory(dest: Destination, query: HistoryQuery): Promise<HistoryPage>
   post(
     dest: Destination,
-    text: string,
+    message: Outgoing,
     replyTo?: string,
     mention?: Mention,
     startThread?: boolean
@@ -224,7 +229,34 @@ export const messageIdSchema = z.string().regex(/^om_[\w-]+$/)
 const messageId = messageIdSchema
   .optional()
   .describe('本轮飞书输入中的 replyTo.messageId，多人插话时用于选定对应的来信')
-const say = z.object({ text, mention, messageId }).strict()
+const localFile = z
+  .string()
+  .min(1)
+  .max(4096)
+  .regex(/^[^\p{Cc}]+$/u)
+const upload = z
+  .object({
+    kind: z.enum(['image', 'video', 'file']).describe('图片、可播放的 MP4 视频或普通文件'),
+    path: localFile.optional().describe('绑定会话工作目录内的文件，支持相对或绝对路径'),
+    attachmentId: z.string().uuid().optional().describe('原样发回本绑定的附件，与 path 二选一'),
+    coverPath: localFile.optional().describe('仅视频可指定本地封面图片'),
+  })
+  .strict()
+  .refine((a) => !!a.path !== !!a.attachmentId, '每个附件需提供 path 或 attachmentId，二选一')
+  .refine((a) => !a.coverPath || a.kind === 'video', '只有视频可以指定封面')
+export type UploadInput = z.output<typeof upload>
+const content = {
+  text: text.optional().describe('纯文本，与 markdown 二选一。只发附件时可省略'),
+  markdown: text.optional().describe('飞书富文本正文，支持标题、表格、列表、链接和代码块'),
+  attachments: z.array(upload).min(1).max(8).optional().describe('单发附件或与正文一起发送，最多 8 个'),
+  mention,
+  messageId,
+}
+function hasContent(v: { text?: string; markdown?: string; attachments?: UploadInput[] }) {
+  return !(v.text && v.markdown) && !!(v.text || v.markdown || v.attachments?.length)
+}
+const contentError = '请提供 text、markdown 或 attachments。text 与 markdown 只能选一个'
+const say = z.object(content).strict().refine(hasContent, contentError)
 export const historyInput = z
   .object({
     messageId,
@@ -265,11 +297,10 @@ export const toolInput = {
         .min(1)
         .max(100)
         .regex(/^[^\r\n]+$/),
-      text,
-      mention,
-      messageId,
+      ...content,
     })
-    .strict(),
+    .strict()
+    .refine(hasContent, contentError),
   relay_invite: z.object({ memberId: z.union([openId, appId]) }).strict(),
 }
 export type Tool = keyof typeof toolInput

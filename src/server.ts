@@ -138,6 +138,7 @@ export function createService({
     | 'read'
     | 'list'
     | 'find'
+    | 'workspace'
     | 'close'
     | 'sync'
     | 'status'
@@ -187,7 +188,8 @@ export function createService({
       return current().run(...args)
     },
     desktopKey,
-    resolve(dir)
+    resolve(dir),
+    (id) => current().workspace(id)
   )
   const sync = () => resident.sync(bridge.destinations())
   const blocked = (links: Link[]) => {

@@ -12,6 +12,7 @@
 | --- | --- |
 | `im:message.group_at_msg.include_bot:readonly` | 接收群内真人和其他机器人对本机器人的 @ |
 | `im:message:send_as_bot` | 以本机器人身份发消息、回复和创建话题 |
+| `im:resource:upload` | 以应用身份上传图片、视频和文件。已有 `im:resource` 可复用 |
 | `im:message:readonly` | 调用历史消息接口。已有 `im:message` 或旧版 `im:message.history:readonly` 可复用 |
 | `im:message.group_msg` | 以应用身份读取群内历史，同时需要上一行的一项权限 |
 | `im:chat:readonly` | 新建绑定时[读取机器人已加入的群](https://open.feishu.cn/document/uAjLw4CM/ukTMukTMukTM/reference/im-v1/chat/list.md)，使用手动配对命令时[读取群名称与租户信息](https://open.feishu.cn/document/uAjLw4CM/ukTMukTMukTM/reference/im-v1/chat/get.md) |
@@ -159,12 +160,35 @@ Relay 可以直接访问当前轮次时，优先用 `turn/steer` 把前文和新
 | `relay_context` | 传 `messageId` 查询绑定位置、来信、发送者、提及及图片。传 `attachmentId` 可取回本绑定的指定附件 |
 | `relay_history` | 只读查询当前群聊或话题内的历史。可传 `messageId` 选择本轮的某条来信，使用 `limit`、`before` 或 `cursor` 分页 |
 | `relay_ask` | 传 `messageId`、`question` 和可选的字符串数组 `options`，在原位置 @ 发送者。收到回答时返回 `status=answered`、`messageId` 和 `answer`。直接 @ 时还会提供 `followUp`，包含来信 ID、发送者和是否有多次调用共享这条来信。仅用于业务问答 |
-| `relay_reply` | 传 `text` 和原来信的 `messageId` 回复。正式通知优先加 `"mention":"sender"` |
-| `relay_send` | 传 `text` 主动在绑定位置发消息。可用 `"mention":"ou_…"` 提及一位成员或机器人 |
-| `relay_topic` | 通过普通群聊绑定传入 `title`、`text` 和可选的 `mention` 发起新话题。新话题须各自绑定 |
+| `relay_reply` | 传消息内容和原来信的 `messageId` 回复。正式通知优先加 `"mention":"sender"` |
+| `relay_send` | 主动在绑定位置发消息。可用 `"mention":"ou_…"` 提及一位成员或机器人 |
+| `relay_topic` | 通过普通群聊绑定传入 `title`、消息内容和可选的 `mention` 发起新话题。新话题须各自绑定 |
 | `relay_invite` | 仅在当前群明确配置 `"allowInvite":true` 后，传入用户 Open ID 或机器人 App ID 作为 `memberId`，邀请进入整个群 |
 
 `messageId` 使用本轮来信中的 `replyTo.messageId`，省略时默认选最近一条。若本轮有多位发送者，使用 `mention="sender"` 时要指定消息 ID，避免误 @ 其他人。群聊回复对应原消息，话题回复仍留在话题内。其他绑定和历史记录里的消息 ID 无法用作本轮的收件目标。
+
+### 发送附件与富文本
+
+`relay_send`、`relay_reply` 和 `relay_topic` 的消息内容支持 `text` 纯文本或 `markdown` 富文本，两者选其一。可同时传 `attachments`，也可以只发附件。发送位置仍由绑定决定。下面是一个用 `relay_reply` 交付仿真评测结果的例子。实际使用时，Codex 从来信读取 `messageId`。
+
+```json
+{
+  "messageId": "om_example",
+  "mention": "sender",
+  "markdown": "## 仿真评测\n\n| 场景 | 成功率 |\n| --- | --- |\n| 抓取 | **95%** |",
+  "attachments": [
+    { "kind": "image", "path": "results/curve.png" },
+    { "kind": "video", "path": "results/grasp.mp4", "coverPath": "results/cover.jpg" },
+    { "kind": "file", "path": "results/metrics.csv" }
+  ]
+}
+```
+
+- 单独发一个附件且不带 @ 时使用原生图片、视频或文件消息。带正文、带 @ 或一次发送多个附件时，合成一条[飞书富文本消息](https://open.feishu.cn/document/server-docs/im-v1/message-content-description/create_json.md)。图片和视频各占一段，普通文件放在附件区。只有 `mention` 会主动提醒成员或机器人。
+- 每次最多 8 个附件。单张[图片](https://open.feishu.cn/document/uAjLw4CM/ukTMukTMukTM/reference/im-v1/image/create.md)和视频封面上限 10 MB，单个[视频或文件](https://open.feishu.cn/document/uAjLw4CM/ukTMukTMukTM/reference/im-v1/file/create.md)上限 30 MB。视频使用 MP4，封面可选。其他格式可用 `kind: "file"` 原样发送。富文本请求体上限 30 KB，超长报告可另存文件发送。
+- `path` 和 `coverPath` 只接受绑定会话工作目录内的普通文件，可用相对或绝对路径。优先在项目中生成需要交付的结果。不会下载正文中的网址或读取 Markdown 图片语法中的本机路径。请勿把本地路径、凭证或无关数据写入正文。
+- 原样发回同一绑定收到的附件时，用 `attachmentId` 替代 `path`。Relay 按需读取原件，再以当前机器人身份上传。无需在 MCP 中传二进制或飞书资源 Key。其他绑定的引用不可用。
+- 如果任一附件校验或上传失败，Relay 会返回错误，整条消息都不会发出。已成功上传的素材可能保留在飞书端。请检查应用上传权限、格式和大小后重试。如果最终发消息时网络超时，先确认群里是否已经收到，避免重复。
 
 ### 机器人之间协作
 

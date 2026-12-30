@@ -90,7 +90,7 @@ test('temporary pairing connection completes only for this bot and leaves no sec
   }
 })
 
-test('the five recommended application scopes are identical in README and the import file', () => {
+test('recommended application scopes including media uploads match the README and import file', () => {
   const json = JSON.parse(readFileSync('docs/feishu-scopes.json', 'utf8'))
   const doc = readFileSync('README.md', 'utf8')
   const block = doc.match(/\x60{3}json\n([^]*?)\n\x60{3}/)
@@ -102,6 +102,7 @@ test('the five recommended application scopes are identical in README and the im
     new Set([
       'im:message:readonly',
       'im:message:send_as_bot',
+      'im:resource:upload',
       'im:chat:readonly',
       'im:message.group_msg',
       'im:message.group_at_msg.include_bot:readonly',

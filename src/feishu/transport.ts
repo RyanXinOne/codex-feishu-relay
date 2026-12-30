@@ -13,8 +13,11 @@ import {
   type HistoryQuery,
   type HistoryPage,
   type Mention,
+  type Outgoing,
   type Transport,
   type Resource,
+  type Upload,
+  type Uploaded,
   messageIdSchema,
 } from '../model.ts'
 
@@ -22,9 +25,41 @@ const noop = () => {}
 // Keep SDK request bodies, authentication headers and chat text out of logs.
 export const logger = { info: noop, debug: noop, warn: noop, error: noop, trace: noop }
 
-export function formatPost(text: string, to?: Mention) {
-  const prefix = to ? '<at user_id="' + to.openId + '">' + (to.name || '对方') + '</at> ' : ''
-  return { msg_type: 'text', content: JSON.stringify({ text: prefix + text }), uuid: randomUUID() }
+function resourceContent(file: Uploaded) {
+  return file.kind === 'image'
+    ? { image_key: file.key }
+    : { file_key: file.key, ...(file.coverKey ? { image_key: file.coverKey } : {}) }
+}
+
+export function formatPost(message: Outgoing, to?: Mention) {
+  const pack = (msg_type: string, body: object) => ({
+    msg_type,
+    content: JSON.stringify(body),
+    uuid: randomUUID(),
+  })
+  if (typeof message === 'string') {
+    const prefix = to ? '<at user_id="' + to.openId + '">' + (to.name || '对方') + '</at> ' : ''
+    return pack('text', { text: prefix + message })
+  }
+  const { text, markdown, attachments } = message
+  if (!text && !markdown && !to && attachments.length === 1) {
+    const file = attachments[0]
+    return pack(file.kind === 'video' ? 'media' : file.kind, resourceContent(file))
+  }
+
+  // Feishu requires separate paragraphs for Markdown, images and video.
+  // File attachments live beside the language blocks, as in lark-cli --attachment.
+  const content: object[][] = []
+  const files: { key: string }[] = []
+  if (to) content.push([{ tag: 'at', user_id: to.openId }])
+  if (markdown) content.push([{ tag: 'md', text: markdown }])
+  if (text) content.push([{ tag: 'text', text }])
+  for (const file of attachments) {
+    if (file.kind === 'file') files.push({ key: file.key })
+    else content.push([{ tag: file.kind === 'image' ? 'img' : 'media', ...resourceContent(file) }])
+  }
+  if (!content.length) content.push([{ tag: 'text', text: '附件' }])
+  return pack('post', { zh_cn: { content }, ...(files.length ? { files } : {}) })
 }
 async function request<T extends { code?: number }>(send: () => Promise<T>) {
   try {
@@ -206,21 +241,59 @@ export class Feishu implements Transport {
     check(page && (!page.has_more || page.page_token), '飞书历史消息分页信息不完整')
     return { items: page.items ?? [], next: page.has_more ? page.page_token : undefined }
   }
-  async post(d: Destination, text: string, replyTo?: string, to?: Mention, startThread = false) {
+  async upload(d: Destination, file: Upload, signal: AbortSignal) {
+    const client = this.clients.get(d.bot.appId)
+    check(client, '未找到本机机器人')
+    const image = file.kind === 'image'
+    // Use the same authenticated SDK connection as message.create/reply. The
+    // generated upload helpers lose both the abort signal and API error code.
+    const data = image
+      ? { image_type: 'message', image: file.stream }
+      : { file_type: file.kind === 'video' ? 'mp4' : 'stream', file_name: file.name, file: file.stream }
+    try {
+      const result = await request(() =>
+        client.request<{ code: number; data?: { image_key?: string; file_key?: string } }>({
+          url: image ? '/open-apis/im/v1/images' : '/open-apis/im/v1/files',
+          method: 'POST',
+          headers: { 'Content-Type': 'multipart/form-data' },
+          data,
+          signal,
+          timeout: 90000,
+          maxRedirects: 0,
+        })
+      )
+      const key = image ? result.data?.image_key : result.data?.file_key
+      check(validKey(key), '飞书没有返回上传结果')
+      return key
+    } catch (err) {
+      throw new Problem(
+        '附件上传失败，消息未发送。请检查文件格式、大小和应用权限 im:resource:upload 或 im:resource。' +
+          (err instanceof Problem ? err.message : '')
+      )
+    }
+  }
+  async post(d: Destination, message: Outgoing, replyTo?: string, to?: Mention, startThread = false) {
     check(!d.link.threadId || replyTo, '话题绑定缺少根消息 ID')
     const im = this.clients.get(d.bot.appId)!.im
-    const data = formatPost(text, to)
+    const data = formatPost(message, to)
+    const reply = { ...data, reply_in_thread: startThread || !!d.link.threadId }
+    const create = { ...data, receive_id: d.room.chatId }
+    if (data.msg_type === 'post')
+      check(
+        Buffer.byteLength(JSON.stringify(replyTo ? reply : create)) <= 30 * 1024,
+        '富文本请求超过 30 KB，请拆分后发送'
+      )
     const response = replyTo
       ? await request(() =>
           im.message.reply({
             path: { message_id: replyTo },
-            data: { ...data, reply_in_thread: startThread || !!d.link.threadId },
+            data: reply,
           })
         )
       : await request(() =>
           im.message.create({
             params: { receive_id_type: 'chat_id' },
-            data: { ...data, receive_id: d.room.chatId },
+            data: create,
           })
         )
     check(response.data?.message_id, '飞书未返回消息 ID，请检查目标群聊或话题')

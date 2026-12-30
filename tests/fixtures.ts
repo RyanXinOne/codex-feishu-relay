@@ -8,6 +8,7 @@ import {
   type Bot,
   type Destination,
   type Mention,
+  type Outgoing,
   type Session,
   type SessionModel,
   type Transport,
@@ -124,7 +125,8 @@ export class Demo implements Transport {
       next: start + 50 < rows.length ? String(start + 50) : undefined,
     }
   }
-  async post(d: Destination, text: string, parentId?: string, to?: Mention, startThread = false) {
+  async post(d: Destination, message: Outgoing, parentId?: string, to?: Mention, startThread = false) {
+    const text = typeof message === 'string' ? message : (message.text ?? message.markdown ?? '')
     const messageId = 'om_' + randomUUID()
     const rootId = d.link.threadId
       ? this.bridge.store.topicRoot(d.link.appId, d.link.chatId, d.link.threadId)
@@ -201,6 +203,7 @@ export function seed(b: Bridge, sessions = demoSessions) {
 export function testApp({
   port,
   dir,
+  workspace,
   profile,
   resident,
   writers,
@@ -208,6 +211,7 @@ export function testApp({
 }: {
   port: number
   dir: string
+  workspace?: string
   profile?: DemoProfile
   run?: Run
   resident?: Resident
@@ -224,6 +228,7 @@ export function testApp({
     run,
     list: async (q?: string) => ({ items: local.filter((s) => s.name.includes(q || '')), cursor: null }),
     find: async (id: string) => local.find((s) => s.id === id),
+    workspace: async () => workspace ?? dir,
     read: async () => sessionModels,
     close() {},
   }

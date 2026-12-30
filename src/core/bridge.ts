@@ -28,6 +28,7 @@ import { Store, ticket } from './store.ts'
 import { HistoryReader } from '../feishu/history.ts'
 import { Attachments } from '../feishu/attachments.ts'
 import { resources } from '../feishu/resources.ts'
+import { uploadFiles } from '../feishu/uploads.ts'
 import { Questions, requirePublic, type Interaction, type FollowUp } from './questions.ts'
 
 // Ordinary mentions remain open to all senders. Explicit permission decisions
@@ -124,6 +125,7 @@ export const feedback = [
   '若实际遇到权限阻塞，通过 relay_send 说明受阻的操作和可行的下一步，避免重复已有通知。不要索取或发送凭证。',
   '飞书沟通偏好可根据场景灵活掌握。需要查资料或实际操作时，尽快用 relay_send 简短回应，说明理解和接下来要做什么。能立即回答的小问题可直接给答案。',
   '有重要进展、发现、阻塞或方向变化时主动通过 relay_send 更新。没有新信息时无需定时播报。初次反馈和过程消息通常不传 mention，避免打扰成员或唤醒别的机器人。',
+  'relay_send 和 relay_reply 可发 text 或 markdown。汇报可用 Markdown 表格、链接和代码块。需要交付图片、MP4 或文件时，请将成品保存在当前工作目录内，传 attachments 数组（如 [{"kind":"image","path":"report.png"}]）。原样发回本绑定的附件可用 attachmentId 替代 path。只发送本次需要交付的文件，勿在正文里发本机路径、凭证或私密内容。',
   '需要正式通知或交付结果时，再用 relay_reply 清楚汇报结论、验证情况及必要的后续动作。优先带 messageId 和 mention="sender" 提醒对应的真人或机器人。简单交流、无需接力或无可用 ID 时可省略 @。按实际意图选择节奏、工具和提及对象。',
 ].join('\n')
 
@@ -188,7 +190,7 @@ export function forward(
     },
   })
 }
-// Only structured MCP arguments create @ mentions. Text from the model is plain text.
+// Only structured MCP arguments create @ mentions, including in Markdown.
 const plain = (text: string) => text.replace(/<(?=\s*\/?\s*at\b)/gi, '＜')
 
 export class Bridge {
@@ -205,6 +207,8 @@ export class Bridge {
   private desktopKey?: string
   private history: HistoryReader
   private media: Attachments
+  private workspace?: (id: string) => Promise<string>
+  private dataDir?: string
   private attached = new WeakMap<Incoming, Attachment[]>()
   contextWarnings = new Map<string, string>()
   errors = new Map<string, string>()
@@ -214,13 +218,16 @@ export class Bridge {
     transport: Transport,
     run: Run,
     desktopKey?: string,
-    dir?: string
+    dir?: string,
+    workspace?: (id: string) => Promise<string>
   ) {
     this.store = store
     this.bots = bots
     this.transport = transport
     this.history = new HistoryReader(store, transport)
     this.media = new Attachments(dir, transport)
+    this.workspace = workspace
+    this.dataDir = dir
     this.run = run
     this.desktopKey = desktopKey
   }
@@ -777,7 +784,6 @@ export class Bridge {
       await this.transport.invite(d, input.memberId)
       return { ok: true }
     }
-    check('text' in input, '缺少消息内容')
     let mention: Mention | undefined
     if (input.mention) {
       if (input.mention === 'sender' && !selectedId && grant && grant.messages.size > 1)
@@ -792,12 +798,44 @@ export class Bridge {
       )
       mention = { openId }
     }
-    if ('title' in input && typeof input.title === 'string') {
-      check(!link.threadId, '请通过普通群聊绑定发起新话题')
-      const root = await this.transport.post(d, plain(input.title))
+    const title = 'title' in input && typeof input.title === 'string' ? input.title : undefined
+    if (title) check(!link.threadId, '请通过普通群聊绑定发起新话题')
+    if (link.threadId) check(topicRoot, '请先在已绑定话题内 @机器人，让服务识别根消息')
+    // A reply targets the exact incoming message. Proactive topic posts target
+    // the root. Re-check the route after slow reads and uploads.
+    const replyTo = (tool === 'relay_reply' ? current?.messageId : undefined) ?? topicRoot
+    const guard = () => {
+      check(!signal?.aborted && valid(), '会话已结束或绑定已失效')
+      if (!link.threadId && replyTo)
+        check(
+          !this.store.isTopicRoot(link.appId, link.chatId, replyTo),
+          '原消息已变成话题，请单独绑定该话题'
+        )
+    }
+    guard()
+    if (!title && grant) grant.attempted = true
+    const text = input.text && plain(input.text)
+    const markdown = input.markdown && plain(input.markdown)
+    const attachments = input.attachments
+      ? await uploadFiles(input.attachments, {
+          destination: d,
+          workspace: this.workspace,
+          dataDir: this.dataDir,
+          transport: this.transport,
+          media: this.media,
+          guard,
+          signal: AbortSignal.any(
+            [signal, grant?.end.signal, AbortSignal.timeout(210000)].filter((s): s is AbortSignal => !!s)
+          ),
+        })
+      : []
+    const outgoing = text && !attachments.length ? text : { text, markdown, attachments }
+    guard()
+    if (title) {
+      const root = await this.transport.post(d, plain(title))
       const rootId = root.messageId
-      check(this.store.link(link.id)?.enabled && valid(), '绑定已停用')
-      const receipt = await this.transport.post(d, plain(input.text), rootId, mention, true)
+      check(this.store.link(link.id)?.enabled && !signal?.aborted && valid(), '绑定已停用')
+      const receipt = await this.transport.post(d, outgoing, rootId, mention, true)
       const threadId = receipt.threadId || root.threadId
       if (threadId)
         this.store.observe({
@@ -805,21 +843,11 @@ export class Bridge {
           chatId: link.chatId,
           threadId,
           rootId,
-          name: input.title,
+          name: title,
         })
       return { ok: true, rootId, ...receipt, threadId }
     }
-    if (link.threadId) check(topicRoot, '请先在已绑定话题内 @机器人，让服务识别根消息')
-    // A reply must target the exact incoming message, including a peer bot's
-    // question inside a topic. Proactive topic posts still target its root.
-    const replyTo = (tool === 'relay_reply' ? current?.messageId : undefined) ?? topicRoot
-    if (!link.threadId && replyTo)
-      check(
-        !this.store.isTopicRoot(link.appId, link.chatId, replyTo),
-        '原消息已变成话题，请单独绑定该话题'
-      )
-    if (grant) grant.attempted = true
-    const receipt = await this.transport.post(d, plain(input.text), replyTo, mention)
+    const receipt = await this.transport.post(d, outgoing, replyTo, mention)
     check(
       !receipt.threadId || receipt.threadId === link.threadId,
       '飞书返回了其他话题，请检查群消息形式和原消息'

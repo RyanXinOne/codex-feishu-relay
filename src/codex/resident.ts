@@ -112,6 +112,9 @@ export class Resident {
   async find(id: string) {
     return lookup(await this.connect(), id)
   }
+  async workspace(id: string) {
+    return (await readThread(await this.connect(), id)).cwd
+  }
   async read(ids: string[]) {
     const result = new Map<string, SessionModel>()
     if (!ids.length) return result

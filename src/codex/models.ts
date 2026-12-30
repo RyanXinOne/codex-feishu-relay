@@ -17,6 +17,7 @@ export function onDemand(port: number) {
     run: runner(port),
     list: (q?: string, cursor?: string) => query((rpc) => sessions(rpc, q, cursor)),
     find: (id: string) => query((rpc) => lookup(rpc, id)),
+    workspace: (id: string) => query(async (rpc) => (await readThread(rpc, id)).cwd),
     read: (ids: string[]) => models.read(ids),
     close: () => models.close(),
   }

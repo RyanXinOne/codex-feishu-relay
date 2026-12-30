@@ -353,7 +353,7 @@ export async function options(
       trustedRequest,
       '按 message.mentions 的 key 识别被 @ 的对象。sender 用于寻址回复。history.messages 按时间正序排列。',
       '前文不够时可调用 relay_history。传对应的 messageId，优先用 cursor=history.nextCursor 补读。没有游标时可用 limit 或 before（不含该毫秒）。历史不可用时说明必要的限制，不能猜测讨论内容。',
-      '工作期间可能收到其他来信。及时结合新信息调整，兼顾之前还没有回答的问题，可合并回答相关内容。每条来信的回复对象独立。调用 relay_reply 时传 text 和对应的 messageId（取自 replyTo.messageId）。mention="sender" 指向这条来信的发送者。',
+      '工作期间可能收到其他来信。及时结合新信息调整，兼顾之前还没有回答的问题，可合并回答相关内容。每条来信的回复对象独立。调用 relay_reply 时传消息内容和对应的 messageId（取自 replyTo.messageId）。mention="sender" 指向这条来信的发送者。',
       feedback,
       '飞书看不到本地进度文字。实际发言请调用 MCP relay，包括最终需要交付的结果。回复前可用 relay_context 核对本轮各条来信及其发送者。仅在明确要求时新建话题或邀请成员。',
       access === 'full'
