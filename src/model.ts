@@ -124,7 +124,29 @@ export type HistoryRow = {
 }
 export type HistoryQuery = { since?: number; until: number; pageToken?: string }
 export type HistoryPage = { items: HistoryRow[]; next?: string }
-export type Conversation = { destination: Destination; message: Incoming; history?: History }
+export type Resource = {
+  messageId: string
+  kind: 'image' | 'video' | 'file'
+  key: string
+  name?: string
+}
+export type Attachment = {
+  attachmentId: string
+  messageId: string
+  kind: Resource['kind']
+  status: 'reference' | 'pending' | 'ready' | 'unavailable'
+  name?: string
+  path?: string
+  size?: number
+  preview?: string
+  notice?: string
+}
+export type Conversation = {
+  destination: Destination
+  message: Incoming
+  history?: History
+  attachments?: Attachment[]
+}
 export type Connection = 'idle' | 'connected' | 'connecting' | 'failed' | 'reconnecting'
 export type Overview = {
   owner?: string
@@ -146,6 +168,7 @@ export type Overview = {
 export type Receipt = { messageId: string; threadId?: string }
 export type Mention = { openId: string; name?: string }
 export interface Transport {
+  resource?(dest: Destination, ref: Resource, signal: AbortSignal): AsyncIterable<Uint8Array>
   listHistory(dest: Destination, query: HistoryQuery): Promise<HistoryPage>
   post(
     dest: Destination,
@@ -184,7 +207,16 @@ export const historyInput = z
   })
   .strict()
 export const toolInput = {
-  relay_context: z.object({ messageId }).strict(),
+  relay_context: z
+    .object({
+      messageId,
+      attachmentId: z
+        .string()
+        .uuid()
+        .optional()
+        .describe('只取已在此绑定返回过的指定附件，含预览和本机路径'),
+    })
+    .strict(),
   relay_history: historyInput,
   relay_ask: z
     .object({

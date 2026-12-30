@@ -10,7 +10,7 @@
 | `src/mcp.ts` | 稳定的 stdio MCP 入口。桌面客户端通过请求元数据提供 Codex 会话 ID |
 | `src/local.ts`、`src/model.ts` | 本机路径、端口及各模块共用的类型和输入校验 |
 | `src/core/` | `bridge.ts` 按位置路由和投递，`questions.ts` 处理问答与审批，`store.ts` 持久化绑定和同步位置 |
-| `src/feishu/` | `transport.ts` 管理长连接和开放接口，`history.ts` 和 `topics.ts` 负责补读和话题查找，`provision.ts` 和 `credentials.ts` 负责应用配对与凭证 |
+| `src/feishu/` | `transport.ts` 管理长连接和开放接口，`history.ts` 和 `topics.ts` 负责补读和话题查找，`resources.ts` 与 `attachments.ts` 提取附件引用、下载和生成预览，`provision.ts` 和 `credentials.ts` 负责应用配对与凭证 |
 | `src/codex/` | `runtime.ts` 管理 App Server、Steer 和 Queue，`native.ts` 和 `intent.ts` 处理原生交互与自然语言审批，`config.ts` 生成 MCP 配置 |
 | `web/` | 管理台入口、会话绑定视图、弹窗、话题选择、接入指南和设置。`shared.tsx` 提供共享组件、样式标记和 API 请求 |
 | `scripts/` | 用户安装向导、自检、桌面端注册、手动配对、前端构建及发布 |
@@ -37,7 +37,7 @@ npm test
 | 命令 | 前置条件与验证内容 |
 | --- | --- |
 | `npm run check` | TypeScript 类型检查 |
-| `npm test` | 临时数据库、首次配对、配置保护、文档权限一致性、会话隔离、历史、队列、问答和审批 |
+| `npm test` | 临时数据库、首次配对、配置保护、文档权限一致性、会话隔离、历史、图片、按需下载、队列、问答和审批 |
 | `npm run smoke:install` | 本机 CLI、临时数据目录、模拟飞书。验证首次配对、管理页、MCP 注册、重复安装和冲突处理 |
 | `npm run smoke:ui` | 本机安装 Chrome。通过临时管理页验证登录、动态群组、话题搜索、切换机器人、绑定和移动布局 |
 | `npm run smoke:ui -- --docs` | 使用测试数据重新生成管理台截图，避免真实群信息出现在文档里 |

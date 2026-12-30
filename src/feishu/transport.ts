@@ -1,5 +1,7 @@
 import * as lark from '@larksuiteoapi/node-sdk'
 import { randomUUID } from 'node:crypto'
+import type { Readable } from 'node:stream'
+import { MAX_RESOURCE_BYTES, validKey } from './resources.ts'
 import { botSecret } from './credentials.ts'
 import {
   Problem,
@@ -12,6 +14,8 @@ import {
   type HistoryPage,
   type Mention,
   type Transport,
+  type Resource,
+  messageIdSchema,
 } from '../model.ts'
 
 const noop = () => {}
@@ -108,6 +112,70 @@ export class Feishu implements Transport {
   }
   listHistory(d: Destination, q: HistoryQuery) {
     return this.messages(d.bot.appId, d.room.chatId, d.link.threadId, q)
+  }
+  async *resource(d: Destination, ref: Resource, signal: AbortSignal) {
+    const client = this.clients.get(d.bot.appId)
+    check(
+      client && messageIdSchema.safeParse(ref.messageId).success && validKey(ref.key),
+      '无效的飞书资源'
+    )
+    const url = '/open-apis/im/v1/messages/' + ref.messageId + '/resources/' + ref.key
+    const type = ref.kind === 'image' ? 'image' : 'file'
+    // The SDK's generated download helper cannot pass an AbortSignal. Use the
+    // same authenticated client with a streamed response and bounded ranges.
+    let parts = 0,
+      start = 0,
+      total: number | undefined
+    do {
+      signal.throwIfAborted()
+      check(++parts <= 32, '飞书附件分片数异常')
+      const end = Math.min(start + 16 * 1024 * 1024, total ?? Infinity) - 1
+      const options = {
+        url,
+        method: 'GET',
+        params: { type },
+        signal,
+        timeout: 20000,
+        responseType: 'stream' as const,
+        $return_headers: true,
+        maxRedirects: 0,
+        headers: type === 'file' ? { Range: 'bytes=' + start + '-' + end } : {},
+      }
+      const result = await client
+        .request<{ data: Readable; headers: Record<string, string> }>(options)
+        .catch((error) => {
+          error?.response?.data?.destroy?.()
+          throw new Problem('飞书附件下载失败，请检查消息可见性、保密设置和 im:message:readonly 权限')
+        })
+      const stream = result.data
+      try {
+        const range = result.headers['content-range']
+        const match = range?.match(/^bytes (\d+)-(\d+)\/(\d+)$/i)
+        if (match) {
+          check(
+            +match[1] === start &&
+              +match[2] >= start &&
+              +match[2] <= end &&
+              +match[3] > +match[2] &&
+              (!total || +match[3] === total),
+            '飞书附件分片不连续'
+          )
+          total = +match[3]
+        } else check(!range && !start, '飞书附件分片响应无效')
+        const length = match ? +match[2] - start + 1 : Number(result.headers['content-length'])
+        check(!((total ?? length) > MAX_RESOURCE_BYTES), '单个附件超过 256 MiB')
+        let bytes = 0
+        for await (const chunk of stream) {
+          signal.throwIfAborted()
+          bytes += chunk.length
+          yield chunk as Buffer
+        }
+        check(!Number.isFinite(length) || bytes === length, '飞书附件下载不完整')
+        start += bytes
+      } finally {
+        stream.destroy()
+      }
+    } while (total !== undefined && start < total)
   }
   topicPage(appId: string, chatId: string, pageToken?: string) {
     return this.messages(appId, chatId, undefined, { pageToken })

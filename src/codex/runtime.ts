@@ -380,6 +380,12 @@ export async function checkTools(rpc: Rpc, threadId: string) {
   }
   throw new Problem('当前会话未能加载 Relay MCP 工具')
 }
+export function turnInput(c: Conversation, shared: boolean) {
+  return [
+    { type: 'text', text: forward(c, shared ? 'shared' : 'independent') },
+    ...(c.attachments ?? []).flatMap((a) => (a.preview ? [{ type: 'localImage', path: a.preview }] : [])),
+  ]
+}
 async function steerInput(
   rpc: Rpc,
   c: Conversation,
@@ -392,7 +398,7 @@ async function steerInput(
     const accepted = await rpc.call('turn/steer', {
       threadId,
       expectedTurnId: turnId,
-      input: [{ type: 'text', text: forward(c, shared ? 'shared' : 'independent') }],
+      input: turnInput(c, shared),
     })
     check(accepted.turnId === turnId, 'Codex 确认的轮次与当前轮次不一致')
     return true
@@ -441,7 +447,7 @@ async function submit(
   )
   const result = await rpc.call('turn/start', {
     threadId,
-    input: [{ type: 'text', text: forward(c, shared ? 'shared' : 'independent') }],
+    input: turnInput(c, shared),
     approvalPolicy,
     approvalsReviewer,
     sandboxPolicy,

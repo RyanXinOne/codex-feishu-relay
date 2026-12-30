@@ -10,6 +10,7 @@ import { lookup, mcpPath, runner, sessions, reviewerFor } from './codex/runtime.
 import type { Bot, Session, Transport, Connection } from './model.ts'
 import type { Run } from './core/bridge.ts'
 import { Feishu } from './feishu/transport.ts'
+import { mcpContent } from './feishu/attachments.ts'
 import {
   accessSchema,
   check,
@@ -139,7 +140,7 @@ export function createService({
   if (!existsSync(desktopKeyFile)) writeFileSync(desktopKeyFile, ticket(), { mode: 0o600, flag: 'wx' })
   const desktopKey = readFileSync(desktopKeyFile, 'utf8').trim()
   check(/^[a-zA-Z0-9_-]{43}$/.test(desktopKey), '桌面 MCP 凭证文件无效')
-  const bridge = new Bridge(store, bots, transport, run, desktopKey)
+  const bridge = new Bridge(store, bots, transport, run, desktopKey, resolve(dir))
   // Query only for the selected local app. Do not poll Feishu on each dashboard refresh.
   async function roomChoices(appId: string): Promise<RoomChoices> {
     const bot = bots.find((b) => b.appId === appId)
@@ -276,7 +277,15 @@ export function createService({
         check(token, 'MCP 鉴权失败')
         const client = new AbortController()
         res.once('close', () => client.abort())
-        return send(200, await bridge.invoke(token, tool, args, threadId, client.signal))
+        const result = await bridge.invoke(token, tool, args, threadId, client.signal)
+        if (
+          req.headers['x-relay-content'] === 'multimodal' &&
+          (tool === 'relay_history' || tool === 'relay_context')
+        ) {
+          res.setHeader('X-Relay-Content', 'multimodal')
+          return send(200, { content: await mcpContent(result) })
+        }
+        return send(200, result)
       }
       if (req.headers['x-relay'] !== 'console' || req.headers.authorization !== 'Bearer ' + admin)
         return send(401, { error: '请使用本机管理凭证登录' })

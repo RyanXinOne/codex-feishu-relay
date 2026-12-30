@@ -10,6 +10,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { setTimeout as wait } from 'node:timers/promises'
 import WebSocket from 'ws'
+import sharp from 'sharp'
 import { Rpc, options, checkTools, turn, runner, mcpPath } from '../../src/codex/runtime.ts'
 import { clientToml, desktopToml } from '../../src/codex/config.ts'
 import { testApp as createApp } from '../fixtures.ts'
@@ -32,6 +33,17 @@ async function listen(s: Server) {
   return (s.address() as AddressInfo).port
 }
 const inputs: string[] = []
+function withImage(event: ReturnType<typeof envelope>) {
+  const m = event.message
+  m.message_type = 'post'
+  m.content = JSON.stringify({
+    content: [
+      [{ tag: 'text', text: JSON.parse(m.content).text }],
+      [{ tag: 'img', image_key: 'img_current' }],
+    ],
+  })
+  return event
+}
 const interpreted: string[] = []
 function toolResult(index: number) {
   const call = JSON.parse(inputs[index]).findLast((item: any) => item.type === 'function_call_output')
@@ -118,7 +130,8 @@ const sse = createServer(async (req, res) => {
   const reviewRequest = testingReviewer && fixture.text?.format?.schema?.properties?.outcome
   if (requests === 3) {
     const prompt = fixture.input.findLast((entry: { role?: string }) => entry.role === 'user')
-    const cursor = JSON.parse(prompt.content.at(-1).text).history.nextCursor
+    const cursor = JSON.parse(prompt.content.find((v: any) => v.text?.startsWith('{"source"')).text)
+      .history.nextCursor
     assert.ok(cursor)
     scenario[3] = ['relay_history', { cursor, limit: 50 }]
   }
@@ -318,6 +331,46 @@ try {
   })
   assert.equal(JSON.parse(res.content[0].text).bot, demoBots[0].name)
   console.log('Fresh app-server thread/resume + authenticated MCP call OK')
+  const demo = app.bridge.transport as Demo
+  const historyPage = demo.listHistory.bind(demo)
+  const fetched: string[] = []
+  demo.listHistory = async () => ({
+    items: ['file', 'media'].map((type, i) => ({
+      chat_id: link.chatId,
+      message_id: 'om_attachment_' + i,
+      msg_type: type,
+      create_time: String(Date.now() - 100 - i),
+      body: {
+        content: JSON.stringify({ file_key: 'file_' + i, file_name: i ? 'clip.mp4' : 'data.csv' }),
+      },
+    })),
+  })
+  app.bridge.transport.resource = async function* (_dest, ref) {
+    fetched.push(ref.key)
+    yield Buffer.from('mock-' + ref.key)
+  }
+  const page = await rpc.call('mcpServer/tool/call', {
+    threadId,
+    server: 'relay',
+    tool: 'relay_history',
+    arguments: {},
+  })
+  const references = JSON.parse(page.content[0].text).attachments
+  assert.equal(references.length, 2)
+  assert.deepEqual(fetched, [])
+  for (const { attachmentId } of references) {
+    const result = await rpc.call('mcpServer/tool/call', {
+      threadId,
+      server: 'relay',
+      tool: 'relay_context',
+      arguments: { attachmentId },
+    })
+    const [original] = JSON.parse(result.content[0].text).attachments
+    assert.equal(readFileSync(original.path, 'utf8'), 'mock-' + fetched.at(-1))
+  }
+  assert.deepEqual(fetched, ['file_0', 'file_1'])
+  demo.listHistory = historyPage
+  console.log('Lazy video and file downloads via real MCP references OK')
   const answer = await turn(rpc, conversation, new AbortController().signal, 25000)
   assert.equal(answer, 'offline response 2')
   console.log('Second turn in the same session OK')
@@ -353,18 +406,36 @@ try {
   assert.equal(delivered.at(-1)?.to, 'ou_someone')
   const before = delivered.length
   const incoming = envelope(demoBots[0], 'ou_new_visitor', '确认一下分页方式？')
-  const demo = app.bridge.transport as Demo
+  const png = await sharp({ create: { width: 64, height: 64, channels: 3, background: '#6699ff' } })
+    .png()
+    .toBuffer()
+  app.bridge.transport.resource = async function* () {
+    yield png
+  }
+  demo.listHistory = async (d, q) => {
+    const page = await historyPage(d, q)
+    for (const row of page.items)
+      if (row.body?.content.includes('图片样例')) {
+        row.msg_type = 'image'
+        row.body.content = JSON.stringify({ image_key: 'img_history' })
+      }
+    return page
+  }
   const previous = [
     '最早讨论的字段叫 page_size',
+    '图片样例 · MCP',
     ...Array.from({ length: 20 }, (_, i) => '普通消息 ' + i),
+    '图片样例 · 自动前文',
   ]
   demo.setHistory(app.bridge.route(groupLink), previous, Number(incoming.message.create_time))
-  const groupReply = await app.bridge.receive(link.appId, incoming)
+  const groupReply = await app.bridge.receive(link.appId, withImage(incoming))
   assert.equal(app.bridge.errors.size, 0, Array.from(app.bridge.errors.values()).join(','))
   assert.equal(groupReply, 'offline response 5')
   assert.match(inputs[2], /普通消息 19/)
   assert.doesNotMatch(inputs[2], /最早讨论的字段/)
   assert.match(inputs[3], /最早讨论的字段叫 page_size/)
+  assert.equal(inputs[2].match(/"type":"input_image"/g)?.length, 2, 'expected @ and history images')
+  assert.match(toolResult(3), /input_image/, 'expected relay_history to supply image content')
   assert.equal(inputs[3].match(/普通消息 19/g)?.length, 1)
   console.log('Auto history (last 20) + model-requested relay_history (older messages) via stdio MCP OK')
   assert.ok(inputs.at(-1)?.includes('确认一下分页方式？'))
@@ -444,7 +515,7 @@ try {
     'bot'
   )
   demo.setHistory(app.bridge.route(topic), ['改用新版 SDK'], Number(addition.message.create_time))
-  const supplement = app.bridge.receive(link.appId, addition)
+  const supplement = app.bridge.receive(link.appId, withImage(addition))
   await Promise.race([deadline, inserted.promise])
   assert.deepEqual(await Promise.all([working, supplement]), [
     'offline response 13',
@@ -453,6 +524,7 @@ try {
   assert.equal(starts, 1)
   assert.equal(app.bridge.errors.size, 0)
   assert.ok(inputs[9].includes('还要覆盖退款') && inputs[9].includes('改用新版 SDK'))
+  assert.match(inputs[9], /还要覆盖退款.*input_image/, 'expected steered image in Responses request')
   assert.deepEqual(
     delivered.slice(count).map((m) => m.to),
     [undefined, undefined, 'ou_a', 'ou_robot']
@@ -782,7 +854,7 @@ try {
       demo.setHistory(app.bridge.route(topic), ['桌面排队前文'], Number(incoming.message.create_time))
       const checkpoint = app.bridge.store.checkpoint(topic.id)
       app.bridge.setDefaultAccess('full')
-      await app.bridge.receive(link.appId, incoming)
+      await app.bridge.receive(link.appId, withImage(incoming))
       assert.equal(app.bridge.errors.get(topic.id), undefined)
       assert.ok(app.bridge.awaitingReply(topic.id))
       assert.equal(app.bridge.receive(link.appId, incoming), undefined)
@@ -819,6 +891,7 @@ try {
       assert.ok(!inputs[24].includes(readFileSync(app.desktopKeyFile, 'utf8').trim()))
       assert.ok(inputs[25].includes(topic.id), 'Desktop MCP relay_context returned wrong binding')
       assert.match(toolResult(25), /trustedMention.*true/)
+      assert.match(toolResult(25), /input_image/, 'expected queued image from relay_context')
       assert.match(toolResult(25), /execution.*desktop/)
       assert.match(toolResult(27), /乙订单/)
       assert.match(toolResult(27), /followUp/)

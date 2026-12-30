@@ -10,7 +10,9 @@ import {
   type HistoryRow,
   type Incoming,
   type Transport,
+  type Resource,
 } from '../model.ts'
+import { resources } from './resources.ts'
 import { Store, ticket } from '../core/store.ts'
 
 const FIRST = 20,
@@ -20,6 +22,7 @@ const FIRST = 20,
 type Position = HistoryQuery & { anchor?: string; passedAnchor?: boolean; resumeAt?: string }
 type Bookmark = { link: string; turn?: string; expires: number; position: Position }
 type ReadOptions = { limit?: number; before?: number; cursor?: string }
+type Selection = History & { sources?: Resource[] }
 
 function skipLateMention(): History {
   return {
@@ -120,7 +123,7 @@ export class HistoryReader {
     current: Incoming,
     signal: AbortSignal,
     previous = this.store.checkpoint(d.link.id)
-  ): Promise<History> {
+  ): Promise<Selection> {
     const mode = previous ? 'incremental' : 'recent'
     try {
       check(current.createdAt, '当前消息缺少飞书发送时间，无法确定前文范围')
@@ -156,7 +159,7 @@ export class HistoryReader {
     current: Incoming | undefined,
     options: ReadOptions,
     valid: () => boolean
-  ): Promise<History> {
+  ): Promise<Selection> {
     check(!options.cursor || options.before === undefined, 'cursor 和 before 不能同时使用')
     check(!current || current.createdAt, '当前消息缺少飞书发送时间，无法确定历史范围')
     let start: Position
@@ -202,21 +205,23 @@ export class HistoryReader {
     previous?: HistoryPoint,
     valid?: () => boolean,
     turn?: string
-  ): Promise<History> {
+  ): Promise<Selection> {
     const manual = mode === 'manual'
     const collected: HistoryItem[] = []
+    const sources: Resource[] = []
     let remaining = (manual ? TOOL_CHARS : AUTO_CHARS) - 2
     const ids = new Set<string>(),
       pages = new Set<string>()
     let passed = !!start.passedAnchor
     let pageToken = start.pageToken
     let resume = start.resumeAt
-    const done = (more?: Position): History => {
+    const done = (more?: Position): Selection => {
       if (previous?.createdAt === start.until && !passed) return skipLateMention()
       return {
         status: 'ok',
         mode,
         messages: collected.reverse(),
+        sources,
         truncated: !!more || collected.some((m) => m.clipped),
         ...(more && manual ? { nextCursor: this.remember(d, turn, more) } : {}),
       }
@@ -266,6 +271,9 @@ export class HistoryReader {
         const size = JSON.stringify(entry).length
         if (collected.length >= limit || (collected.length > 0 && size + 1 > remaining))
           return done({ ...query, anchor: start.anchor, passedAnchor: passed, resumeAt: id })
+        // Extract from the original post, even if its text needs clipping.
+        // Only include selected rows after scope, cursor and deletion checks.
+        sources.push(...resources(id, entry.type, row.body?.content ?? ''))
         collected.push(fit(entry, remaining))
         remaining -= size + 1
       }

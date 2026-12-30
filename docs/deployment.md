@@ -154,7 +154,7 @@ Relay 可以直接访问当前轮次时，优先用 `turn/steer` 把前文和新
 
 | MCP 工具 | 用法 |
 | --- | --- |
-| `relay_context` | 查询绑定位置和本轮来信列表 `received`，传 `messageId` 可核对对应发送者与提及信息 |
+| `relay_context` | 传 `messageId` 查询绑定位置、来信、发送者、提及及图片。传 `attachmentId` 可取回本绑定的指定附件 |
 | `relay_history` | 只读查询当前群聊或话题内的历史。可传 `messageId` 选择本轮的某条来信，使用 `limit`、`before` 或 `cursor` 分页 |
 | `relay_ask` | 传 `messageId`、`question` 和可选的字符串数组 `options`，在原位置 @ 发送者。收到回答时返回 `status=answered`、`messageId` 和 `answer`。直接 @ 时还会提供 `followUp`，包含来信 ID、发送者和是否有多次调用共享这条来信。仅用于业务问答 |
 | `relay_reply` | 传 `text` 和原来信的 `messageId` 回复。正式通知优先加 `"mention":"sender"` |
@@ -216,6 +216,22 @@ Relay 可以直接访问当前轮次时，优先用 `turn/steer` 把前文和新
 ## 模型与思考强度
 
 Relay 不指定模型或思考强度。Steer 保持当前轮次，Queue 交给原会话处理，独立执行通过 `thread/resume` 恢复原会话。在本机隔离测试中，修改全局默认值后，已有会话仍使用上一次保存的设置。要改变某个绑定的模型，请在对应的桌面会话切换，并实际发送一条消息后再验证。仅在界面中切换但尚未发送的选择，无法保证其他进程能看到。参阅 [App Server](https://learn.chatgpt.com/docs/app-server) 和 [Queue](https://learn.chatgpt.com/docs/developer-commands)。
+
+### 附件读取与缓存
+
+可以在图文消息里 @ 机器人，也可以先发图片、视频或文件，再在同一群聊或同一话题里 @。后者依赖历史读取权限。单独发附件不会启动会话。机器人必须能访问原消息，按安装指南配置的 `im:message:readonly` 已能调用[获取消息中的资源文件](https://open.feishu.cn/document/uAjLw4CM/ukTMukTMukTM/reference/im-v1/message-resource/get.md)。群保密设置、已撤回的消息或不可见的历史会限制下载。
+
+| 消息路径 | Codex 收到的内容 |
+| --- | --- |
+| 独立启动、Steer | [App Server](https://developers.openai.com/codex/app-server/) 的 `localImage` 输入，包含本次 @ 与自动补齐的图片。 |
+| 桌面原生 Queue | 队列里只有文本及引用。Codex 按提示调用 `relay_context`，传本次 `replyTo.messageId` 获取图片。 |
+| `relay_history` | 文本结果中有消息和附件清单，图片通过 MCP 的 `image` 内容块返回。 |
+
+附件清单 `attachments` 通过 `messageId` 关联原消息。图片按本次 @ 优先、再按前文从近到远的顺序加载，单次最多 8 张。预览为最长边 1600 像素的 JPEG，动图只预览首帧。图片处理等待最多 5 秒，超过时先投递文字和引用。可以用 `relay_context` 传 `attachmentId` 补取图片。失败时检查 `notice`，避免把文件名或封面当成原件内容。
+
+视频和文件始终先返回 `status=reference`。只有 Codex 调用 `relay_context` 并传入该条目的 `attachmentId`，Relay 才会下载原件。成功时返回 `path`、字节数 `size` 及可用的原始名称 `name`。Codex 可在本机权限范围内读取文件或处理视频。无需手动输入引用，也不需要安装新的 MCP 服务。文件内容和历史仅作参考。
+
+附件引用只对生成它的绑定有效。下载使用飞书返回的消息 ID 和资源标识，不接受自填的地址或本机路径。单个附件最多 256 MiB，本机缓存共 1 GiB，飞书也可能施加更低限制。下载目录为 `RELAY_DATA_DIR/attachments`，默认在 `~/.local/share/relay/attachments`。引用和原件在最近一次查询或取回约 24 小时后过期，暂停、解绑或重启服务也会清理，过期后可用 `relay_history` 重新查询。清理不会删除已进入 Codex 的对话。请勿将缓存纳入共享备份。
 
 ## 6. 查阅更早的消息
 
