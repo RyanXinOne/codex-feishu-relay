@@ -1,0 +1,22 @@
+{
+  "owner": "小林",
+  "bots": [
+    {
+      "name": "后端助手",
+      "appId": "cli_backend",
+      "openId": "ou_backend_for_self",
+      "tenant": "example_tenant_key",
+      "secretEnv": "RELAY_SECRET_BACKEND",
+      "rooms": [
+        {
+          "name": "研发协作试点群",
+          "chatId": "oc_pilot"
+        },
+        {
+          "name": "产品联调群",
+          "chatId": "oc_product"
+        }
+      ]
+    }
+  ]
+}

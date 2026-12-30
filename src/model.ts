@@ -1,0 +1,214 @@
+import { z } from 'zod'
+
+const alias = z
+  .string()
+  .trim()
+  .min(1)
+  .max(48)
+  .regex(/^[^<>\r\n]+$/)
+const appId = z.string().regex(/^cli_[\w-]+$/)
+const openId = z.string().regex(/^ou_[\w-]+$/)
+const unique = (values: string[]) => new Set(values).size === values.length
+// Older files may still contain per-person lists. Never load or expose these fields.
+const room = z.preprocess(
+  (row) => {
+    if (!row || typeof row !== 'object' || Array.isArray(row)) return row
+    const { users, peers, publishFinal, ...current } = row as Record<string, unknown>
+    return current
+  },
+  z
+    .object({
+      chatId: z.string().regex(/^oc_[\w-]+$/),
+      name: alias,
+      allowInvite: z.boolean().default(false),
+    })
+    .strict()
+)
+export const configSchema = z
+  .object({
+    owner: alias.optional(),
+    bots: z
+      .array(
+        z
+          .object({
+            name: alias,
+            appId,
+            openId,
+            tenant: z.string().min(1),
+            secretEnv: z
+              .string()
+              .regex(/^RELAY_SECRET_[A-Z0-9_]+$/)
+              .optional(),
+            rooms: z.array(room).default([]),
+          })
+          .strict()
+          .refine((b) => unique(b.rooms.map((r) => r.chatId)), '同一机器人下的群 ID 不能重复')
+      )
+      .min(1),
+  })
+  .strict()
+  .refine((c) => unique(c.bots.map((b) => b.appId)), '同一应用只能启动一个监听器')
+
+export type Bot = z.output<typeof configSchema>['bots'][number]
+export type Room = Bot['rooms'][number]
+export type JoinedRoom = { chatId: string; name: string; external?: boolean }
+export type RoomChoices = { items: JoinedRoom[]; warning?: string }
+export type Session = { id: string; name: string; project: string }
+export const threadIdSchema = z
+  .string()
+  .trim()
+  .regex(/^omt_[\w-]{1,150}$/)
+export const topicNameSchema = z
+  .string()
+  .trim()
+  .min(1)
+  .max(60)
+  .regex(/^[^\r\n]+$/)
+export type ThreadScope = { threadId?: string; topicName?: string }
+export type Topic = { appId: string; chatId: string; threadId: string; rootId: string; name?: string }
+export type TopicPreview = { threadId: string; title: string; createdAt?: number }
+export type TopicPage = { items: TopicPreview[]; scanned: number; cursor?: string }
+export const accessSchema = z.enum(['workspace', 'full'])
+export type Access = z.infer<typeof accessSchema>
+export type Link = ThreadScope & {
+  id: string
+  appId: string
+  chatId: string
+  session: Session
+  // Only for rooms verified at bind time that have no entry in relay.json.
+  discovered?: { name: string; tenant: string }
+  // Missing on older bindings and when following the local machine's default.
+  access?: Access
+  enabled: boolean
+}
+export type Destination = { bot: Bot; room: Room; link: Link; access: Access }
+// A single in-memory event. Exact Feishu content and mention keys stay untouched.
+export type Incoming = {
+  messageId: string
+  rootId: string
+  createdAt?: number
+  type: string
+  content: string
+  mentions: { key: string; name?: string; openId?: string }[]
+  sender: { type?: string; openId?: string }
+}
+export type HistoryPoint = { messageId: string; createdAt: number }
+export type HistoryItem = HistoryPoint & {
+  type: string
+  sender: { id?: string; name?: string; type?: string }
+  text: string
+  replyTo?: string
+  clipped?: boolean
+}
+export type History = {
+  status: 'ok' | 'unavailable' | 'skipped'
+  mode: 'recent' | 'incremental' | 'manual'
+  messages: HistoryItem[]
+  truncated: boolean
+  nextCursor?: string
+  notice?: string
+}
+// The transport returns Feishu list entries, not live event envelopes.
+export type HistoryRow = {
+  message_id?: string
+  chat_id?: string
+  thread_id?: string
+  root_id?: string
+  parent_id?: string
+  msg_type?: string
+  create_time?: string
+  deleted?: boolean
+  sender?: { id?: string; sender_type?: string; sender_name?: string; open_bot_id?: string }
+  body?: { content: string }
+  mentions?: { key: string; name: string; id: string }[]
+}
+export type HistoryQuery = { since?: number; until: number; pageToken?: string }
+export type HistoryPage = { items: HistoryRow[]; next?: string }
+export type Conversation = { destination: Destination; message: Incoming; history?: History }
+export type Connection = 'idle' | 'connected' | 'connecting' | 'failed' | 'reconnecting'
+export type Overview = {
+  owner?: string
+  defaultAccess: Access
+  links: Link[]
+  topics: Topic[]
+  bots: (Omit<Bot, 'secretEnv'> & { state: Connection })[]
+  errors: Record<string, string>
+  contextWarnings: Record<string, string>
+  awaitingReply: string[]
+  waiting: Record<string, 'approval' | 'answer'>
+  review: 'auto_review' | 'user'
+  desktopKeyFile: string
+  desktopQueue: boolean
+  mcpPath: string
+  nodePath: string
+  port: number
+}
+export type Receipt = { messageId: string; threadId?: string }
+export type Mention = { openId: string; name?: string }
+export interface Transport {
+  listHistory(dest: Destination, query: HistoryQuery): Promise<HistoryPage>
+  post(
+    dest: Destination,
+    text: string,
+    replyTo?: string,
+    mention?: Mention,
+    startThread?: boolean
+  ): Promise<Receipt>
+  invite(dest: Destination, memberId: string): Promise<void>
+}
+export class Problem extends Error {}
+export function check(value: unknown, message: string): asserts value {
+  if (!value) throw new Problem(message)
+}
+export const safeError = (e: unknown) =>
+  e instanceof Problem ? e.message : '操作失败，请检查本机服务和配置'
+const mention = z.union([z.literal('sender'), openId]).optional()
+const text = z
+  .string()
+  .min(1)
+  .refine((v) => !!v.trim())
+export const messageIdSchema = z.string().regex(/^om_[\w-]+$/)
+const messageId = messageIdSchema
+  .optional()
+  .describe('本轮飞书输入中的 replyTo.messageId，多人插话时用于选定对应的来信')
+const say = z.object({ text, mention, messageId }).strict()
+export const historyInput = z
+  .object({
+    messageId,
+    limit: z.number().int().min(1).max(50).optional(),
+    before: z.number().int().positive().max(8640000000000000).optional(),
+    cursor: z
+      .string()
+      .regex(/^[a-zA-Z0-9_-]{43}$/)
+      .optional(),
+  })
+  .strict()
+export const toolInput = {
+  relay_context: z.object({ messageId }).strict(),
+  relay_history: historyInput,
+  relay_ask: z
+    .object({
+      messageId: messageIdSchema,
+      question: z.string().trim().min(1).max(1500),
+      options: z.array(z.string().trim().min(1).max(180)).min(1).max(8).optional(),
+    })
+    .strict(),
+  relay_reply: say,
+  relay_send: say,
+  relay_topic: z
+    .object({
+      title: z
+        .string()
+        .trim()
+        .min(1)
+        .max(100)
+        .regex(/^[^\r\n]+$/),
+      text,
+      mention,
+      messageId,
+    })
+    .strict(),
+  relay_invite: z.object({ memberId: z.union([openId, appId]) }).strict(),
+}
+export type Tool = keyof typeof toolInput
+export type Invoke = (tool: Tool, args: unknown) => Promise<unknown>

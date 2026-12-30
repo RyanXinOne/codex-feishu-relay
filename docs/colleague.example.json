@@ -1,0 +1,22 @@
+{
+  "owner": "小周",
+  "bots": [
+    {
+      "name": "测试助手",
+      "appId": "cli_qa",
+      "openId": "ou_qa_for_self",
+      "tenant": "example_tenant_key",
+      "secretEnv": "RELAY_SECRET_QA",
+      "rooms": [
+        {
+          "name": "研发协作试点群",
+          "chatId": "oc_pilot"
+        },
+        {
+          "name": "产品联调群",
+          "chatId": "oc_product"
+        }
+      ]
+    }
+  ]
+}
