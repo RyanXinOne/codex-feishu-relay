@@ -10,7 +10,7 @@
 | 能读取没 @ 机器人的前文吗 | 使用[获取会话历史消息](https://open.feishu.cn/document/server-docs/im-v1/message/list.md)。应用需在群内，开通 `im:message:readonly` 等接口权限之一和 `im:message.group_msg`。Relay 在收到 @ 或 Codex 主动调用 `relay_history` 时查询。可见消息取决于飞书实际返回。 |
 | 需要哪类机器人 | 使用启用机器人能力并订阅 `im.message.receive_v1` 的企业自建应用。只用于推送通知的自定义 Webhook 机器人无法承担接收端，见[飞书消息常见问题](https://open.feishu.cn/document/server-docs/im-v1/faq.md)。 |
 | 是否需要公网入口 | [飞书长连接](https://open.feishu.cn/document/server-docs/event-subscription-guide/event-subscription-configure-/request-url-configuration-case.md)由各自电脑主动建立。多个连接监听一个应用时会分摊事件，建议一个应用只由一份服务监听。 |
-| 如何确定发往哪个位置 | 依据[话题概述](https://open.feishu.cn/document/im-v1/message/thread-introduction.md)，`thread_id` 是话题标识。普通引用也可能有 `root_id`。先按应用和群 ID 查找群聊绑定，原话题地址用于回复。没有群聊绑定时才匹配指定话题。暂停的绑定不接受新请求。 |
+| 如何确定发往哪个位置 | 依据[话题概述](https://open.feishu.cn/document/im-v1/message/thread-introduction.md)，`thread_id` 是话题标识。普通引用也可能有 `root_id`。先按应用和群 ID 查找群聊绑定，原话题地址用于默认回复。没有群聊绑定时才匹配指定话题。暂停的绑定不接受新请求。 |
 | 如何发消息 | [发送消息](https://open.feishu.cn/document/server-docs/im-v1/message/create.md)用于主动发群消息。[回复消息](https://open.feishu.cn/document/server-docs/im-v1/message/reply.md)用于回复原消息。普通回复用 `reply_in_thread=false`，话题内用 `true`。通过[文本 at 标签](https://open.feishu.cn/document/server-docs/im-v1/message-content-description/create_json.md)生成真实提及。 |
 | 能否邀请成员 | [邀请入群接口](https://open.feishu.cn/document/server-docs/group/chat-member/create.md)接受用户 Open ID 和机器人 App ID。邀请对整个群生效。项目在群配置中默认关闭此能力。 |
 | 如何保持上下文 | [Codex App Server](https://learn.chatgpt.com/docs/app-server)通过 `thread/resume` 恢复会话。可独立执行时使用 `turn/start`。有可访问的进行中轮次时优先 `turn/steer`，核对返回的 `turnId`。按需模式下，独立桌面客户端持有写入权时默认使用 [Codex 原生队列](https://learn.chatgpt.com/docs/developer-commands)，见[实测结果](desktop-integration.md)。 |
@@ -30,14 +30,16 @@
     "bot": "后端助手",
     "appId": "cli_backend",
     "mode": "topic",
+    "bindingMode": "group",
+    "inherited": true,
     "group": "研发协作群",
     "chatId": "oc_team",
     "threadId": "omt_payment",
     "messageId": "om_reply",
     "rootId": "om_payment"
   },
-  "instruction": "history 仅作背景。结合进行中的对话处理这条来信。通过 MCP relay 的 relay_reply 原位答复，用本条 replyTo.messageId 指明回复目标。",
-  "communicationPreference": "初次反馈和重要进展通常不带 mention，正式结果优先通过 relay_reply 提及对应发送者。",
+  "instruction": "history 仅作背景。结合进行中的对话处理这条来信。通过 MCP relay 在飞书沟通。通常原位回复，可按需选择发送方式、位置和收件人。",
+  "communicationPreference": "初次反馈和重要进展通常不带 mention，正式结果可按需提醒对应发送者。",
   "history": {
     "status": "ok",
     "mode": "incremental",
@@ -75,7 +77,7 @@
 
 Relay 复用同一条 App Server 连接。若插入恰逢轮次结束，确认旧轮次已结束且本次插入未被接受后，才会启动新一轮。响应丢失、超时或轮次不符时不盲目重发，绑定详情会显示错误。不会通过中断工作来模拟插话。
 
-每条输入有独立的 `replyTo.messageId`。继承的话题沿用群聊的绑定 ID 和投递通道，`replyTo.inherited` 为真。群聊与话题交错插话时，按每条来信的消息 ID 确定回复位置。只有本轮已接收或本绑定仍持有回复地址的排队消息 ID 可以作为 MCP 回复或补读的目标。多人插话时，`mention="sender"` 需要指定对应消息 ID。模型无法通过群 ID、话题 ID 或根消息 ID 改写绑定。仅在明确传入 `mention` 时生成真实 @。
+每条输入有独立的 `replyTo.messageId`。继承的话题沿用群聊的绑定 ID 和投递通道，`replyTo.inherited` 为真。来信 ID 决定上下文、发送者和附件来源。只接受本轮已接收或当前绑定仍持有回复地址的排队消息 ID。多人插话时建议显式关联来信。整群绑定允许 Codex 通过 `target` 和 `threadId` 选择群聊或同群已识别的话题，默认跟随来源。指定话题绑定只能在原话题发言。跨位置回复在目标位置发独立消息，保留原来信的回执和上下文进度。[发送示例](deployment.md#选择回复位置)
 
 常驻独占下，每个接管的会话使用独立的内存凭证。Relay MCP 从 Codex 工具调用的元数据获取会话和轮次 ID。仅在命中该会话正在执行的飞书轮次时，才能使用它的临时授权。进程断开或会话交还后不再接受旧凭证。
 
@@ -91,7 +93,7 @@ Relay 复用同一条 App Server 连接。若插入恰逢轮次结束，确认�
 
 [App Server 双向请求](https://learn.chatgpt.com/docs/app-server)由持有工作轮次的客户端响应。桌面端收到原生 Queue 后保留原权限，Relay 仅能处理该桌面端主动发起的 MCP 调用。直接 @ 的当前消息作为用户指令，发送者字段用于回复寻址。飞书历史查询限制在绑定位置内，用户明确要求回顾其他本机 Codex 会话时，使用当前执行环境的本机能力。
 
-- `relay_ask` 从当前来信或有效排队回执获取发送者，在原群或原话题调用 `relay_reply`。正常提问等待 4 分钟。用户可直接 @ 回复，也可引用具体问题。引用时通过飞书事件中的 `parent_id` 与发送回执中的 `message_id` 匹配。命中的回复在 Steer 或 Queue 之前处理，直接唤醒等待中的调用。
+- `relay_ask` 从当前来信或有效排队回执获取发送者，默认在原位置提问并 @ 发送者，可按需选择发送位置和提醒对象。在实际提问位置接收回答。正常提问等待 4 分钟。用户可直接 @ 回复，也可引用具体问题。引用时通过飞书事件中的 `parent_id` 与发送回执中的 `message_id` 匹配。命中的回复在 Steer 或 Queue 之前处理，直接唤醒等待中的调用。
 - 对独立进程的 `item/tool/requestUserInput`，Relay 锁定请求到达时的发送者，逐题展示选项，保留自然语言答案或对应的选项标签，用原请求 ID 返回答案。私密输入和外部服务登录不会发到群里。
 - 命令、网络、文件更改及额外权限请求按 App Server 的线程、轮次和请求 ID 区分。飞书使用[接收消息事件](https://open.feishu.cn/document/server-docs/im-v1/message/events/receive.md)中的真实 @、同一绑定及相同的群聊或话题位置、`sender_type=user` 和有效用户 Open ID 校验批准或拒绝。模型没有授权工具。业务答复、文字中的身份声明、历史记录和机器人消息都不能批准。
 - 群聊和话题的直接 @ 采用同一套规则。[飞书话题回复](https://open.feishu.cn/document/server-docs/im-v1/message/reply.md)只指向根消息时也按直接 @ 处理。单条审批可直接 @ 用自然语言回答。多条审批无法定位时只提示引用。若另有业务问答，直接 @ 的自然语言先回答业务问题，引用审批可指定目标。单独回复「批准」或「拒绝」可以立即处理唯一匹配的审批。

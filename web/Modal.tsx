@@ -105,9 +105,9 @@ export function Modal({
   const group = address && conflict()
   const hasTopics =
     !!address && data.links.some((l) => l.appId === appId && l.chatId === chatId && !!l.threadId)
-  const topicMode = !group && (hasTopics || preferTopic)
+  const topicMode = preferTopic || (hasTopics && !group)
   const threadId = topicMode ? pick : undefined
-  const taken = !address || (topicMode && !threadId) ? undefined : conflict(threadId)
+  const taken = group || (address && threadId ? conflict(threadId) : undefined)
   const valid = !taken && (!topicMode || !!pick)
   const topicName = topicMode
     ? name.trim() || topics.find((t) => t.threadId === threadId)?.name || undefined
@@ -529,7 +529,7 @@ export function Modal({
                   <CircleAlert />
                   {data.waiting[link.id] === 'approval'
                     ? '等待原位置的真人审批。直接 @ 机器人说「可以，继续吧」或「先别执行了」。多条审批时请引用对应消息。'
-                    : '等待飞书答复。在原群或话题直接 @ 机器人回答即可。'}
+                    : '等待飞书答复。在提问所在的群聊或话题里 @ 机器人回答即可。'}
                 </div>
               )}
               {data.contextWarnings?.[link.id] && (
@@ -818,23 +818,18 @@ export function Modal({
                   <UsersRound />
                   普通群聊
                 </button>
-                <button
-                  type="button"
-                  disabled={!!group}
-                  aria-pressed={topicMode}
-                  onClick={() => setTopicMode(true)}
-                >
+                <button type="button" aria-pressed={topicMode} onClick={() => setTopicMode(true)}>
                   <MessagesSquare />
                   指定话题
                 </button>
               </div>
-              {topicMode && hasTopics && (
+              {topicMode && hasTopics && !group && (
                 <div className="room-help">若要改绑整群，请先解除该机器人在此群的全部话题绑定。</div>
               )}
               {topicMode && !address && (
                 <div className="room-help">先选择飞书群，即可自动查找群内话题。</div>
               )}
-              {topicMode && address && (
+              {topicMode && address && !group && (
                 <>
                   <TopicPicker
                     key={appId + ':' + chatId}
@@ -867,15 +862,16 @@ export function Modal({
               )}
               {taken ? (
                 <div className="error" role="alert">
-                  {topicMode ? '该话题' : '该机器人的普通群聊'}已绑定「{taken.session.name}」。
-                  {topicMode ? '请选择其他话题。' : '群聊绑定包含全部话题，解除后才能单独绑定话题。'}
+                  {group
+                    ? `此群已绑定到 Codex 会话「${group.session.name}」${group.enabled ? '' : '（已暂停）'}。群聊绑定包含全部话题。${topicMode ? '如需单独绑定话题，请先解除群聊绑定。' : '不能重复绑定。'}`
+                    : `该话题已绑定「${taken.session.name}」。请选择其他话题。`}
                 </div>
               ) : (
                 <div className="hint binding-hint">
                   <CircleAlert />
                   {topicMode
                     ? '只响应此话题内的 @，其他话题可绑定不同会话。'
-                    : '群聊和全部话题共用同一会话和权限。任何成员或机器人都能 @ 它发指令，回复留在原群或原话题。Codex 可读取该位置未 @ 它的前文。'}
+                    : '群聊和全部话题共用同一会话和权限。任何成员或机器人都能 @ 它发指令。Codex 可读取原位置的前文，在群里或同群话题中回复。'}
                 </div>
               )}
               {permissions}

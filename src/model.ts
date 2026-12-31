@@ -234,7 +234,18 @@ const text = z
 export const messageIdSchema = z.string().regex(/^om_[\w-]+$/)
 const messageId = messageIdSchema
   .optional()
-  .describe('用来信的 replyTo.messageId 选定原群或原话题。同一轮有多个位置时，发送消息必须指定')
+  .describe('关联的来信 replyTo.messageId，用于选择来源、发送者和附件。当前轮次默认最近来信')
+const address = {
+  target: z
+    .enum(['source', 'group', 'topic'])
+    .optional()
+    .describe('默认 source 跟随来信。整群绑定可选 group 发到群主界面，或 topic 发到同群话题'),
+  threadId: threadIdSchema
+    .optional()
+    .describe(
+      '目标飞书话题 ID（omt_…），可从 relay_context 的 topics 中选择。单独传此项等同于 target="topic"'
+    ),
+}
 const localFile = z
   .string()
   .min(1)
@@ -244,7 +255,7 @@ const upload = z
   .object({
     kind: z.enum(['image', 'video', 'file']).describe('图片、可播放的 MP4 视频或普通文件'),
     path: localFile.optional().describe('绑定会话工作目录内的文件，支持相对或绝对路径'),
-    attachmentId: z.string().uuid().optional().describe('原样发回原群或原话题的附件，与 path 二选一'),
+    attachmentId: z.string().uuid().optional().describe('转发关联来信或其前文中的附件，与 path 二选一'),
     coverPath: localFile.optional().describe('仅视频可指定本地封面图片'),
   })
   .strict()
@@ -262,7 +273,11 @@ function hasContent(v: { text?: string; markdown?: string; attachments?: UploadI
   return !(v.text && v.markdown) && !!(v.text || v.markdown || v.attachments?.length)
 }
 const contentError = '请提供 text、markdown 或 attachments。text 与 markdown 只能选一个'
-const say = z.object(content).strict().refine(hasContent, contentError)
+const say = z
+  .object({ ...content, ...address })
+  .strict()
+  .refine(hasContent, contentError)
+export type ReplyAddress = Pick<z.output<typeof say>, 'target' | 'threadId'>
 export const historyInput = z
   .object({
     messageId,
@@ -288,7 +303,12 @@ export const toolInput = {
   relay_history: historyInput,
   relay_ask: z
     .object({
-      messageId: messageIdSchema,
+      messageId,
+      ...address,
+      mention: z
+        .union([z.literal('sender'), z.literal('none'), openId])
+        .optional()
+        .describe('提问默认提醒来信发送者。none 不提醒，也可指定 Open ID'),
       question: z.string().trim().min(1).max(1500),
       options: z.array(z.string().trim().min(1).max(180)).min(1).max(8).optional(),
     })

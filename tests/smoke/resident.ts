@@ -78,7 +78,13 @@ const model = createServer(async (req, res) => {
           arguments: JSON.stringify(
             last === 'om_ask'
               ? { messageId: last, question: '选哪个环境？' }
-              : { messageId: last, text: 'reply ' + last, mention: 'sender' }
+              : {
+                  messageId: last,
+                  text: 'reply ' + last,
+                  mention: 'sender',
+                  ...(last === 'om_more0' && { target: 'group' }),
+                  ...(last === 'om_next' && { target: 'topic', threadId: 'omt_inherited' }),
+                }
           ),
         }
       : {
@@ -278,18 +284,19 @@ try {
     assert.ok(observed.some((b) => b.includes('om_gate' + i) && b.includes('om_more' + i)))
     const post = posts.find((p) => p.text === 'reply om_more' + i)
     assert.equal(post?.to, 'ou_' + i)
-    assert.equal(post?.threadId, i === 0 ? 'omt_inherited' : link.threadId)
-    if (i === 0) assert.equal(post?.rootId, 'om_inherited')
+    assert.equal(post?.threadId, link.threadId)
+    if (i === 0) assert.equal(post?.parentId, undefined)
     assert.equal(post?.chatId, link.chatId)
     const turns = await reader.call('thread/turns/list', { threadId: ids[i], itemsView: 'notLoaded' })
     assert.equal(turns.data.length, 2)
   }
   console.log(
-    'One App Server, native steers and MCP replies to a group, an inherited topic and an independent topic OK'
+    'One App Server, native steers and MCP target overrides between an inherited topic and the group OK'
   )
   await send(0, 'om_next')
   assert.equal(posts.at(-1)?.text, 'reply om_next')
-  assert.equal(posts.at(-1)?.threadId, undefined)
+  assert.equal(posts.at(-1)?.threadId, 'omt_inherited')
+  assert.equal(posts.at(-1)?.rootId, 'om_inherited')
   const question = send(2, 'om_ask')
   await until(() => bridge.questions.state(links[2].id) === 'answer', 'ask')
   assert.match((await change('onDemand')).error, /等待回答/)

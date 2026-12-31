@@ -13,6 +13,7 @@ import {
   type ThreadScope,
   type Bot,
   type Destination,
+  type ReplyAddress,
   type Link,
   type JoinedRoom,
   type Session,
@@ -98,6 +99,7 @@ type Active = {
 // Keep reply addresses and attachment handles, never the queued message body.
 type DesktopReply = {
   message: Incoming
+  turnId?: string
   scope: string
   point?: HistoryPoint
   expires: number
@@ -126,16 +128,17 @@ export const trustedRequest = [
 ].join('\n')
 
 export const fullAccessInstruction =
-  '本轮独立执行使用本机用户选定的 Full Access，可按需求联网、运行命令、读写工作区外的文件，无需逐次申请沙箱权限。明确要求回顾其他本机 Codex 会话时，可以查阅相关会话并在原位置汇总工作进展。优先使用可用的会话工具，或查看本机 CODEX_HOME（默认 ~/.codex）下的会话记录。只反馈请求所需的结果，不公开凭据或无关的私人内容。'
+  '本轮独立执行使用本机用户选定的 Full Access，可按需求联网、运行命令、读写工作区外的文件，无需逐次申请沙箱权限。明确要求回顾其他本机 Codex 会话时，可以查阅相关会话并汇总工作进展。优先使用可用的会话工具，或查看本机 CODEX_HOME（默认 ~/.codex）下的会话记录。只反馈请求所需的结果，不公开凭据或无关的私人内容。'
 
 export const feedback = [
-  '群聊和多个话题可能共用当前 Codex 会话。每次用 relay_send、relay_reply、relay_ask 或 relay_history 都传所处理来信的 replyTo.messageId，按原群或原话题分别反馈，不要把其他位置的讨论发过来。',
-  '需要澄清需求时，优先调用 relay_ask，传原来信的 messageId、question 和可选的 options。工具会在原位置 @ 发送者并等待回复。结合上下文理解 answer，判断对方是在回答、补充、纠正还是提出新需求。直接 @ 的消息会带 followUp，shared 为真时，多次调用收到的是同一条消息，合并理解、只回应一次。收到其他机器人的提问时，调用 relay_reply，传这条提问的 messageId 和 mention="sender"，直接写答案即可。不得把业务答复视为权限批准。',
+  '回复位置、提醒对象、反馈次数和节奏由你按用户意图与沟通需要判断。通常在原位置回复，相关来信可以合并回答，也可分别反馈。切换位置前考虑受众，只同步适合公开的内容。',
+  'relay_send 直接发言，relay_reply 在同一位置可引用来信。messageId 用于关联来信、发送者和附件，默认取最近来信。整群绑定时可在原话题反馈细节，再用 target="group" 将结论同步到群主界面。也可用 target="topic" 和 threadId 发到同群其他已识别话题。可通过 relay_context 查看 bindingMode 和 topics。需要另开讨论时，可用已启用的 relay_topic。指定话题绑定只覆盖该话题。',
+  '需要澄清业务需求时，可以调用 relay_ask，传 question 和可选的 options、messageId、target、threadId。通常会 @ 来信发送者并在提问位置等待答复，可选择不提醒或指定他人。结合上下文理解 answer 和 followUp，shared 为真表示多次调用收到了同一条回复。回答其他机器人的提问时，可用 relay_reply 配合 mention="sender"。业务答复不能授予操作权限。',
   '若实际遇到权限阻塞，通过 relay_send 说明受阻的操作和可行的下一步，避免重复已有通知。不要索取或发送凭证。',
   '飞书沟通偏好可根据场景灵活掌握。需要查资料或实际操作时，尽快用 relay_send 简短回应，说明理解和接下来要做什么。能立即回答的小问题可直接给答案。',
-  '有重要进展、发现、阻塞或方向变化时主动通过 relay_send 更新。没有新信息时无需定时播报。初次反馈和过程消息通常不传 mention，避免打扰成员或唤醒别的机器人。',
-  'relay_send 和 relay_reply 可发 text 或 markdown。汇报可用 Markdown 表格、链接和代码块。需要交付图片、MP4 或文件时，请将成品保存在当前工作目录内，传 attachments 数组（如 [{"kind":"image","path":"report.png"}]）。原样发回原群或原话题的附件可用 attachmentId 替代 path。只发送本次需要交付的文件，勿在正文里发本机路径、凭证或私密内容。',
-  '需要正式通知或交付结果时，再用 relay_reply 清楚汇报结论、验证情况及必要的后续动作。优先带 messageId 和 mention="sender" 提醒对应的真人或机器人。简单交流、无需接力或无可用 ID 时可省略 @。按实际意图选择节奏、工具和提及对象。',
+  '有重要进展、发现、阻塞或方向变化时，建议主动通过 relay_send 更新。没有新信息时无需定时播报。初次反馈和过程消息通常不传 mention，避免打扰成员或唤醒别的机器人。',
+  'relay_send 和 relay_reply 可发 text 或 markdown。汇报可用 Markdown 表格、链接和代码块。需要交付图片、MP4 或文件时，请将成品保存在当前工作目录内，传 attachments 数组（如 [{"kind":"image","path":"report.png"}]）。转发关联来信或前文的附件可用 attachmentId 替代 path。只发送本次需要交付的文件，勿在正文里发本机路径、凭证或私密内容。',
+  '需要正式通知或交付结果时，可选择 relay_reply 或 relay_send 汇报结论、验证情况及必要的后续动作。优先带 messageId 和 mention="sender" 提醒对应的真人或机器人。简单交流、无需接力或无可用 ID 时可省略 @。按实际意图选择节奏、工具和提及对象。',
 ].join('\n')
 
 // Both the Codex prompt and relay_context use this same server-resolved address.
@@ -145,6 +148,7 @@ export function target({ link, room, bot, inherited }: Destination) {
     appId: bot.appId,
     botOpenId: bot.openId,
     mode: link.threadId ? 'topic' : 'group',
+    bindingMode: inherited || !link.threadId ? 'group' : 'topic',
     group: room.name,
     chatId: room.chatId,
     threadId: link.threadId,
@@ -162,8 +166,8 @@ export function forward(
     ...(delivery === 'queue' && {
       delivery: 'codex queue',
       desktopInstruction:
-        '本条由桌面端处理，沿用此会话实际权限。请先调用 relay_context，传 replyTo.messageId 核对回复位置。' +
-        '本条的 relay_ask、relay_history、relay_send、relay_reply 均传同一 messageId。需要业务确认时使用 relay_ask。明确要求汇总其他本机 Codex 会话时，请使用当前可用的会话工具或本机记录，按需汇总。' +
+        '本条由桌面端处理，沿用此会话实际权限。可用 relay_context 查看来信与可选位置。' +
+        '排队消息建议带 replyTo.messageId 关联本条来信，回复位置可按需选择。需要业务确认时可用 relay_ask。明确要求汇总其他本机 Codex 会话时，请使用当前可用的会话工具或本机记录，按需汇总。' +
         '仅通过 Relay MCP 发送公开回复。若工具不可用或绑定不符，请在本机说明，勿改用其他发送渠道。',
     }),
     replyTo: {
@@ -186,7 +190,7 @@ export function forward(
           ]
         : []),
       ...(delivery === 'independent' && destination.access === 'full' ? [fullAccessInstruction] : []),
-      '通过 MCP relay 的 relay_reply 原位答复，用本条 replyTo.messageId 指明回复目标。需要更早的飞书上下文可调用 relay_history。只返回与本次请求有关的内容。',
+      '请用 MCP relay 在飞书沟通。可用 relay_reply 引用来信，也可用 relay_send 直接发言。replyTo 描述消息来源，通常就地回复。可根据需要选择发送方式、位置和收件人。需要更早的飞书上下文可调用 relay_history。只返回与本次请求有关的内容。',
     ].join('\n'),
     communicationPreference: feedback,
     history,
@@ -262,6 +266,21 @@ export class Bridge {
   private addressed(d: Destination, threadId?: string): Destination {
     if (!threadId || d.link.threadId) return d
     return { ...d, inherited: true, link: { ...d.link, threadId } }
+  }
+  // Source selects the sender, attachment handles and history checkpoint.
+  // The outbound address can change independently, within the saved binding.
+  private replyDestination(binding: Destination, from: Destination, address: ReplyAddress) {
+    const { threadId, target = threadId ? 'topic' : 'source' } = address
+    check(!threadId || target === 'topic', '选择话题时请使用 target="topic" 和 threadId')
+    if (target === 'source') return from
+    if (target === 'group') {
+      check(!binding.link.threadId, '指定话题绑定只能在所绑定的话题内发言')
+      return binding
+    }
+    const id = threadId ?? from.link.threadId
+    check(id, '请从 relay_context 的 topics 中选择目标话题的 threadId')
+    check(!binding.link.threadId || binding.link.threadId === id, '指定话题绑定只能在所绑定的话题内发言')
+    return this.addressed(binding, id)
   }
   bind(
     appId: string,
@@ -661,18 +680,30 @@ export class Bridge {
       if (channel.active === active) channel.active = undefined
     }
   }
-  private dialog(linkId: string, source: () => Incoming, invoke: Invoke): Interaction {
+  private dialog(
+    linkId: string,
+    source: () => Incoming,
+    invoke: Invoke,
+    delivery?: { destination: Destination; mention?: string }
+  ): Interaction {
+    const address = delivery
+      ? delivery.destination.link.threadId
+        ? { target: 'topic', threadId: delivery.destination.link.threadId }
+        : { target: 'group' }
+      : {}
     const notice = async (text: string) => {
-      await invoke('relay_send', { messageId: source().messageId, text })
+      await invoke('relay_send', { messageId: source().messageId, text, ...address })
     }
     return {
       capture: () => {
         const original = source()
-        return this.dialog(linkId, () => original, invoke)
+        return this.dialog(linkId, () => original, invoke, delivery)
       },
       notice,
       ask: async (prompt, signal) => {
         const origin = source()
+        const mention =
+          delivery?.mention ?? (/^ou_[\w-]+$/.test(origin.sender.openId ?? '') ? 'sender' : undefined)
         requirePublic([prompt.text, ...(prompt.choices ?? [])].join('\n'))
         return this.questions.ask(
           linkId,
@@ -682,23 +713,27 @@ export class Bridge {
             const post = (await invoke('relay_reply', {
               text,
               messageId: origin.messageId,
-              ...(approver
-                ? { mention: approver }
-                : /^ou_[\w-]+$/.test(origin.sender.openId ?? '')
-                  ? { mention: 'sender' }
-                  : {}),
+              ...address,
+              mention: approver ?? (mention === 'none' ? undefined : mention),
             })) as { messageId: string }
             return post.messageId
           },
           async (text) => {
-            await invoke('relay_send', { messageId: origin.messageId, text })
+            await invoke('relay_send', { messageId: origin.messageId, text, ...address })
           },
-          origin.threadId
+          delivery ? delivery.destination.link.threadId : origin.threadId
         )
       },
     }
   }
-  async invoke(token: string, tool: Tool, args: unknown, threadId?: string, signal?: AbortSignal) {
+  async invoke(
+    token: string,
+    tool: Tool,
+    args: unknown,
+    threadId?: string,
+    signal?: AbortSignal,
+    turnId?: string
+  ) {
     const temporary = this.grants.get(token)
     const byThread = !!this.desktopKey && token === this.desktopKey
     const authorize = () =>
@@ -725,8 +760,19 @@ export class Bridge {
         '桌面 MCP 只能访问绑定位置的收发与历史工具'
       )
     const queued = !temporary ? this.replies(link.id) : undefined
-    const source = (id?: string) => {
-      const key = id ?? grant?.latest.messageId
+    // Desktop calls can outlive the first progress post. Keep the default
+    // source stable for subsequent calls belonging to that same Codex turn.
+    const desktopSource = () => {
+      if (!byThread || !queued) return
+      const entries = [...queued.values()]
+      return (
+        (turnId ? entries.find((r) => r.turnId === turnId) : undefined) ??
+        entries.findLast((r) => !r.replied)
+      )
+    }
+    const source = (id?: string, outgoing = false) => {
+      const key =
+        id ?? grant?.latest.messageId ?? (outgoing ? desktopSource()?.message.messageId : undefined)
       const current = key ? (grant?.messages.get(key) ?? queued?.get(key)?.message) : undefined
       if (id && queued?.has(id) && threadId)
         check(threadId === link.session.id, '本次飞书来信不属于当前 Codex 会话')
@@ -743,14 +789,17 @@ export class Bridge {
     }
     if (tool === 'relay_ask') {
       const options = toolInput.relay_ask.safeParse(args)
-      check(options.success, '请填写来信 messageId、问题及可选的选项')
-      const { messageId, question, options: choices } = options.data
-      const { current: original, valid } = source(messageId)
+      check(options.success, '请填写问题并检查提问位置、提醒对象和选项')
+      const { question, options: choices, mention } = options.data
+      const { current: original, valid, d } = source(options.data.messageId, true)
       check(original, '请指定要回复的飞书来信')
+      const messageId = original.messageId
+      const destination = this.replyDestination(binding, d, options.data)
       const dialog = this.dialog(
         link.id,
         () => original,
-        (name, input) => this.invoke(token, name, input, threadId)
+        (name, input) => this.invoke(token, name, input, threadId, signal, turnId),
+        { destination, mention }
       )
       const signals = [signal, grant?.end.signal].filter((s): s is AbortSignal => !!s)
       let followUp: FollowUp | undefined
@@ -790,6 +839,7 @@ export class Bridge {
       }
       return {
         ...target(d),
+        topics: this.store.replyTopics(link),
         ...(current && this.attached.has(current)
           ? { attachments: this.media.current(link.id, this.attached.get(current)) }
           : {}),
@@ -810,33 +860,18 @@ export class Bridge {
       }
     }
     const parsed = toolInput[tool].safeParse(args)
-    check(parsed.success, '请检查工具参数。回复位置由绑定自动确定')
+    check(parsed.success, '请检查工具参数。可用 relay_context 查看绑定和可选话题')
     const input = parsed.data
     const selectedId = 'messageId' in input ? input.messageId : undefined
-    const { current, d, valid, topicRoot } = source(selectedId)
     if ('memberId' in input) {
-      check(d.room.allowInvite, '该群未开启邀请能力')
-      await this.transport.invite(d, input.memberId)
+      check(binding.room.allowInvite, '该群未开启邀请能力')
+      await this.transport.invite(binding, input.memberId)
       return { ok: true }
     }
-    check(
-      selectedId || !grant || !mixedOrigins(grant),
-      '本轮有多个群聊或话题位置，请传对应来信的 messageId，避免发错位置'
-    )
-    // A desktop queue has no active grant. Missing an ID must not send a
-    // pending topic's answer to the parent chat.
-    if (byThread && !selectedId && !grant && !link.threadId && queued)
-      check(
-        ![...queued.values()].some((r) => r.message.threadId && !r.replied),
-        '有来自群内话题的排队消息，请传来信的 messageId 以确认发送位置'
-      )
+    const { current, d: from, valid } = source(selectedId, true)
+    const d = this.replyDestination(binding, from, 'title' in input ? { target: 'group' } : input)
     let mention: Mention | undefined
     if (input.mention) {
-      if (input.mention === 'sender' && !selectedId && grant && grant.messages.size > 1)
-        check(
-          [...grant.messages.values()].every((m) => m.sender.openId === current?.sender.openId),
-          '本轮有多位发送者。请用 messageId 选定来信，再用 mention="sender" 进行正式反馈'
-        )
       const openId = input.mention === 'sender' ? current?.sender.openId : input.mention
       check(
         openId && /^ou_[\w-]+$/.test(openId),
@@ -845,11 +880,15 @@ export class Bridge {
       mention = { openId }
     }
     const title = 'title' in input && typeof input.title === 'string' ? input.title : undefined
-    if (title) check(!d.link.threadId, '请通过普通群聊绑定发起新话题')
-    if (d.link.threadId) check(topicRoot, '请先在话题内 @机器人，让服务识别根消息')
-    // A reply targets the exact incoming message. Proactive topic posts target
-    // the root. Re-check the route after slow reads and uploads.
-    const replyTo = (tool === 'relay_reply' ? current?.messageId : undefined) ?? topicRoot
+    const topicRoot = d.link.threadId
+      ? this.store.topicRoot(link.appId, link.chatId, d.link.threadId)
+      : undefined
+    if (d.link.threadId)
+      check(topicRoot, '本群尚未识别此话题，请在话题内 @ 机器人或用 relay_context 查看已知话题')
+    // Feishu quotes select a conversation implicitly. Never use a quote to
+    // cross locations: send a group post or address the chosen topic's root.
+    const quote = tool === 'relay_reply' && from.link.threadId === d.link.threadId
+    const replyTo = (quote ? current?.messageId : undefined) ?? topicRoot
     const guard = () => {
       check(!signal?.aborted && valid(), '会话已结束或绑定已失效')
       if (!d.link.threadId && replyTo)
@@ -859,12 +898,13 @@ export class Bridge {
         )
     }
     guard()
-    if (!title && grant) grant.attempted = true
+    if (grant) grant.attempted = true
     const text = input.text && plain(input.text)
     const markdown = input.markdown && plain(input.markdown)
     const attachments = input.attachments
       ? await uploadFiles(input.attachments, {
           destination: d,
+          source: from,
           workspace: this.workspace,
           dataDir: this.dataDir,
           transport: this.transport,
@@ -877,6 +917,27 @@ export class Bridge {
       : []
     const outgoing = text && !attachments.length ? text : { text, markdown, attachments }
     guard()
+    const delivered = () => {
+      if (grant) grant.sent.add(historyKey(from))
+      const entry = current && queued?.get(current.messageId)
+      if (
+        queued &&
+        entry &&
+        current &&
+        this.desktop.get(link.id)?.get(current.messageId) === entry &&
+        valid()
+      ) {
+        entry.replied = true
+        if (turnId && byThread && entry.turnId !== turnId) {
+          // The last selected source wins even if it arrived earlier in the queue.
+          for (const previous of queued.values()) {
+            if (previous.turnId === turnId) delete previous.turnId
+          }
+          entry.turnId = turnId
+        }
+        if (entry.point) this.store.advance(entry.scope, entry.point)
+      }
+    }
     if (title) {
       const root = await this.transport.post(d, plain(title))
       const rootId = root.messageId
@@ -891,6 +952,7 @@ export class Bridge {
           rootId,
           name: title,
         })
+      delivered()
       return { ok: true, rootId, ...receipt, threadId }
     }
     const receipt = await this.transport.post(d, outgoing, replyTo, mention)
@@ -898,12 +960,7 @@ export class Bridge {
       !receipt.threadId || receipt.threadId === d.link.threadId,
       '飞书返回了其他话题，请检查群消息形式和原消息'
     )
-    if (grant) grant.sent.add(historyKey(d))
-    const entry = selectedId && queued?.get(selectedId)
-    if (selectedId && entry && this.desktop.get(link.id)?.get(selectedId) === entry && valid()) {
-      entry.replied = true
-      if (entry.point) this.store.advance(entry.scope, entry.point)
-    }
+    delivered()
     return { ok: true, ...receipt }
   }
 }

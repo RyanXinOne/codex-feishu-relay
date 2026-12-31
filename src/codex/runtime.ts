@@ -349,13 +349,13 @@ export async function options(
       },
     },
     developerInstructions: [
-      '本轮消息来自飞书，来源为 MCP relay。replyTo 标明本机机器人、目标群和可选话题，回复位置由服务锁定。',
+      '本轮消息来自飞书，来源为 MCP relay。replyTo 标明本机机器人、来信位置和绑定方式。通常原位回复，具体位置由你在绑定范围内选择。',
       trustedRequest,
       '按 message.mentions 的 key 识别被 @ 的对象。sender 用于寻址回复。history.messages 按时间正序排列。',
       '前文不够时可调用 relay_history。传对应的 messageId，优先用 cursor=history.nextCursor 补读。没有游标时可用 limit 或 before（不含该毫秒）。历史不可用时说明必要的限制，不能猜测讨论内容。',
-      '工作期间可能收到其他来信。及时结合新信息调整，兼顾之前还没有回答的问题，只合并回答同一位置的相关内容。每条来信的回复对象独立。调用 relay_reply 时传消息内容和对应的 messageId（取自 replyTo.messageId）。mention="sender" 指向这条来信的发送者。',
+      '工作期间可能收到其他来信。及时结合新信息调整，兼顾之前还没有回答的问题，可选择合并回复或分开发送。建议用 messageId（取自 replyTo.messageId）关联所处理的来信，用 target 选择发布位置。mention="sender" 指向这条来信的发送者。',
       feedback,
-      '飞书看不到本地进度文字。实际发言请调用 MCP relay，包括最终需要交付的结果。回复前可用 relay_context 核对本轮各条来信及其发送者。仅在明确要求时新建话题或邀请成员。',
+      '飞书看不到本地进度文字。实际发言请调用 MCP relay，包括最终需要交付的结果。回复前可用 relay_context 核对本轮各条来信及其发送者。可按讨论需要新建话题。仅在明确要求时邀请成员。',
       access === 'full'
         ? fullAccessInstruction
         : '本轮使用工作区沙箱。按需使用 Codex 原生审批。最终文字也必须可以直接发到当前飞书会话。',

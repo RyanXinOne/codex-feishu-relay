@@ -16,6 +16,7 @@ import { validKey } from './resources.ts'
 type Source = { handle: FileHandle; size: number; kind: Upload['kind']; name: string }
 type Context = {
   destination: Destination
+  source: Destination
   workspace?: (id: string) => Promise<string>
   dataDir?: string
   media: Attachments
@@ -64,7 +65,7 @@ export async function uploadFiles(inputs: UploadInput[], ctx: Context): Promise<
     let file: string
     let original: string | undefined
     if (id) {
-      const item = await media.read(destination, id)
+      const item = await media.read(ctx.source, id)
       check(item.status === 'ready' && item.path, item.notice || '原附件不可用，请重新读取历史消息')
       check(item.kind === kind || kind === 'file', '请按原附件类型发送，或作为普通文件发送')
       file = item.path

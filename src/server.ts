@@ -423,7 +423,8 @@ export function createService({
           tool,
           args,
           threadId,
-          client.signal
+          client.signal,
+          turnId
         )
         if (
           req.headers['x-relay-content'] === 'multimodal' &&

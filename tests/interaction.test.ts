@@ -1080,3 +1080,54 @@ test(
     assert.equal(bridge.errors.size, 0)
   }
 )
+
+test(
+  'business questions wait at the chosen location and can use an explicit or silent mention',
+  { timeout: 5000 },
+  async (t) => {
+    const { bridge, posts, other } = setup(async (_c, _key, invoke) => {
+      const one = (await invoke('relay_ask', {
+        target: 'group',
+        question: '群里确认',
+        mention: 'none',
+      })) as any
+      const two = (await invoke('relay_ask', {
+        target: 'topic',
+        threadId: 'omt_review',
+        question: '话题确认',
+        mention: 'ou_peer',
+      })) as any
+      await invoke('relay_reply', { text: one.answer + two.answer })
+      return '完成'
+    })
+    t.after(() => bridge.close())
+    bridge.store.observe({
+      appId: app,
+      chatId: other.chatId,
+      threadId: 'omt_review',
+      rootId: 'om_review',
+    })
+    const work = bridge.receive(
+      app,
+      envelope(bot, 'ou_user', '开始', 'om_origin', 'om_start', other.chatId, 'omt_origin')
+    )
+    await tick()
+    assert.equal(posts[0].threadId, undefined)
+    assert.equal(posts[0].to, undefined)
+    assert.equal(posts[0].parentId, undefined)
+    assert.equal(bridge.questions.state(other.id), 'answer')
+    await bridge.receive(app, envelope(bot, 'ou_user', '甲', undefined, 'om_a', other.chatId))
+    await tick()
+    assert.equal(posts[1].threadId, 'omt_review')
+    assert.equal(posts[1].parentId, 'om_review')
+    assert.equal(posts[1].to, 'ou_peer')
+    await bridge.receive(
+      app,
+      envelope(bot, 'ou_peer', '乙', 'om_review', 'om_b', other.chatId, 'omt_review')
+    )
+    assert.equal(await work, '完成')
+    assert.equal(posts[2].threadId, 'omt_origin')
+    assert.equal(posts[2].text, '甲乙')
+    assert.equal(bridge.questions.state(other.id), undefined)
+  }
+)

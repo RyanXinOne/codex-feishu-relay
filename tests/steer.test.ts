@@ -71,7 +71,8 @@ test('three live mentions share one run but retain separate reply and history ad
     early.messages.map((m) => m.text),
     ['前文5', '前文15']
   )
-  await assert.rejects(invoke('relay_reply', { text: '哪位', mention: 'sender' }), /多位/)
+  await invoke('relay_reply', { text: '给最近发送者', mention: 'sender' })
+  assert.equal(posts.at(-1)?.to, 'ou_30')
   for (const name of ['relay_context', 'relay_history', 'relay_reply'] as const)
     await assert.rejects(
       invoke(name, { messageId: 'om_unknown', ...(name === 'relay_reply' ? { text: '私信' } : {}) }),
@@ -86,6 +87,7 @@ test('three live mentions share one run but retain separate reply and history ad
   assert.deepEqual(
     posts.map((p) => [p.rootId, p.to]),
     [
+      ['om_30', 'ou_30'],
       [undefined, undefined],
       ['om_20', undefined],
       ['om_10', 'ou_10'],
@@ -249,11 +251,15 @@ test(
       manual.messages.map((m) => m.text),
       ['omt_b5', 'omt_b25']
     )
-    await assert.rejects(invoke('relay_send', { text: '位置不明确' }), /messageId/)
-    await assert.rejects(
-      invoke('relay_topic', { messageId: 'om_30', title: '错误', text: '错误' }),
-      /普通群聊/
-    )
+    await invoke('relay_send', { text: '默认跟随最近来信' })
+    await invoke('relay_send', { target: 'group', text: '群里汇总', mention: 'sender' })
+    await invoke('relay_reply', {
+      messageId: 'om_20',
+      target: 'topic',
+      threadId: 'omt_b',
+      text: '在 B 同步 A',
+      mention: 'sender',
+    })
     await invoke('relay_send', { text: '进度', messageId: 'om_30' })
     await invoke('relay_reply', { markdown: '**结论**', messageId: 'om_10', mention: 'sender' })
     await invoke('relay_reply', { text: '结果', messageId: 'om_20', mention: 'sender' })
@@ -264,6 +270,9 @@ test(
     assert.deepEqual(
       posts.map((p) => [p.threadId, p.parentId, p.to]),
       [
+        ['omt_a', 'om_root_a', undefined],
+        [undefined, undefined, 'ou_40'],
+        ['omt_b', 'om_root_b', 'ou_20'],
         ['omt_b', 'om_root_b', undefined],
         [undefined, 'om_10', 'ou_10'],
         ['omt_a', 'om_20', 'ou_20'],

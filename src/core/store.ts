@@ -168,6 +168,16 @@ export class Store {
       .prepare('SELECT root FROM topics WHERE app=? AND chat=? AND thread=?')
       .get(app, chat, thread)?.root as string | undefined
   }
+  // Only advertise destinations this binding can use. Never expose another
+  // bot's topic directory, even if the two bots share a Feishu group.
+  replyTopics(link: Link) {
+    return this.db
+      .prepare(
+        `SELECT thread AS threadId, name FROM topics
+      WHERE app=? AND chat=? AND (? IS NULL OR thread=?) ORDER BY rowid DESC`
+      )
+      .all(link.appId, link.chatId, link.threadId ?? null, link.threadId ?? null)
+  }
   isTopicRoot(app: string, chat: string, root: string) {
     return !!this.db
       .prepare('SELECT 1 FROM topics WHERE app=? AND chat=? AND root=?')

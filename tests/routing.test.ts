@@ -225,3 +225,103 @@ test('two local bots independently choose group or topic mode for the same room'
   )
   assert.equal(bridge.receive(second.appId, envelope(second, 'ou_user', '你好')), undefined)
 })
+
+test('outbound choices use only topics known to this bot and binding, including proactive sends', async () => {
+  const { bridge, store, posts } = local()
+  const key = store.issue(bridge.bind(appId, group, demoSessions[0]).id)
+  const single = store.issue(
+    bridge.bind(appId, other, demoSessions[1], { threadId: 'omt_only', rootId: 'om_only' }).id
+  )
+  store.observe({ appId, chatId: group, threadId: 'omt_release', rootId: 'om_release', name: '发布' })
+  store.observe({ appId, chatId: other, threadId: 'omt_else', rootId: 'om_else' })
+  store.observe({ appId: demoBots[1].appId, chatId: group, threadId: 'omt_peer', rootId: 'om_peer' })
+  const context = (await bridge.invoke(key, 'relay_context', {})) as any
+  assert.equal(context.bindingMode, 'group')
+  assert.deepEqual(
+    context.topics.map((t: any) => t.threadId),
+    ['omt_release']
+  )
+  const restricted = (await bridge.invoke(single, 'relay_context', {})) as any
+  assert.equal(restricted.bindingMode, 'topic')
+  assert.deepEqual(
+    restricted.topics.map((t: any) => t.threadId),
+    ['omt_only']
+  )
+  for (const args of [
+    { target: 'topic', threadId: 'omt_else' },
+    { target: 'topic', threadId: 'omt_peer' },
+    { target: 'group', threadId: 'omt_release' },
+    { target: 'topic' },
+    { target: 'group', chatId: other },
+    { target: 'source', rootId: 'om_release' },
+    { target: 'topic', threadId: 'omt_release', messageId: 'om_fake' },
+  ])
+    await assert.rejects(bridge.invoke(key, 'relay_send', { text: '不发送', ...args }))
+  for (const tool of ['relay_reply', 'relay_send'] as const) {
+    await assert.rejects(bridge.invoke(single, tool, { target: 'group', text: '不发送' }), /指定话题/)
+    await assert.rejects(
+      bridge.invoke(single, tool, { target: 'topic', threadId: 'omt_else', text: '不发送' }),
+      /指定话题/
+    )
+  }
+  assert.equal(posts.length, 0)
+  await bridge.invoke(key, 'relay_send', { target: 'topic', threadId: 'omt_release', text: '发布进度' })
+  await bridge.invoke(key, 'relay_reply', { threadId: 'omt_release', text: '发布结论' })
+  await bridge.invoke(single, 'relay_send', { target: 'topic', text: '进展' })
+  assert.deepEqual(
+    posts.map((p) => [p.chatId, p.threadId, p.parentId]),
+    [
+      [group, 'omt_release', 'om_release'],
+      [group, 'omt_release', 'om_release'],
+      [other, 'omt_only', 'om_only'],
+    ]
+  )
+})
+
+test('a single topic request can be answered in the main group, another topic and a new topic', async () => {
+  const { bridge, store, posts } = local(async (c, _key, invoke) => {
+    const { replyTo, instruction, communicationPreference } = JSON.parse(forward(c))
+    assert.equal(replyTo.bindingMode, 'group')
+    assert.equal(replyTo.mode, 'topic')
+    assert.doesNotMatch(instruction + communicationPreference, /服务锁定|必须指定|只合并|原位答复/)
+    assert.match(communicationPreference, /target="group"/)
+    const context = (await invoke('relay_context', {})) as any
+    assert.equal(context.bindingMode, 'group')
+    await invoke('relay_send', { text: '在话题汇报进度' })
+    await invoke('relay_reply', { target: 'group', text: '在群汇报结果', mention: 'sender' })
+    await invoke('relay_reply', { target: 'topic', threadId: 'omt_other', text: '同步到同群话题' })
+    await invoke('relay_topic', { title: '跟进事项', text: '新讨论', mention: 'sender' })
+    await invoke('relay_reply', { target: 'source', text: '原位回复' })
+    return '不重复发送'
+  })
+  const link = bridge.bind(appId, group, demoSessions[0])
+  store.observe({ appId, chatId: group, threadId: 'omt_other', rootId: 'om_other' })
+  const first = input(group, 'omt_source', 'om_source')
+  assert.equal(await bridge.receive(appId, first), '不重复发送')
+  assert.equal(posts.length, 6)
+  assert.equal(posts[0].parentId, 'om_source')
+  assert.equal(posts[1].threadId, undefined)
+  assert.equal(posts[1].parentId, undefined)
+  assert.equal(posts[1].to, 'ou_visitor')
+  assert.equal(posts[2].parentId, 'om_other')
+  assert.equal(posts[2].threadId, 'omt_other')
+  assert.equal(posts[3].threadId, undefined)
+  assert.equal(posts[4].parentId, posts[3].messageId)
+  assert.equal(posts[4].to, 'ou_visitor')
+  assert.equal(posts[5].parentId, first.message.message_id)
+  assert.equal(posts[5].threadId, 'omt_source')
+  assert.equal(store.checkpoint(link.id), undefined)
+  assert.equal(bridge.errors.size, 0)
+})
+
+test('an explicit new topic alone acknowledges the request without sending a second reply', async () => {
+  const { bridge, posts } = local(async (_c, _key, invoke) => {
+    await invoke('relay_topic', { title: '测试', text: '跟进' })
+    return 'done'
+  })
+  bridge.bind(appId, group, demoSessions[0])
+  assert.equal(await bridge.receive(appId, input(group, 'omt_source', 'om_origin')), 'done')
+  assert.equal(posts.length, 2)
+  assert.ok(posts[1].threadId)
+  assert.equal(bridge.errors.size, 0)
+})

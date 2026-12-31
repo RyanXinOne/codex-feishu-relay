@@ -262,7 +262,26 @@ test('desktop queue remembers inherited topic addresses even when a conflicting 
     ['omt_a', start + 10],
   ])
   assert.equal(inputs.length, 4)
-  await assert.rejects(bridge.invoke(key, 'relay_send', { text: '遗漏位置' }, session.id), /messageId/)
+  await bridge.invoke(key, 'relay_send', { text: '最新话题的进度' }, session.id, undefined, 'turn1')
+  await bridge.invoke(
+    key,
+    'relay_reply',
+    { target: 'group', text: '向全群同步', mention: 'sender' },
+    session.id,
+    undefined,
+    'turn1'
+  )
+  assert.equal(posts.at(-1)?.to, 'ou_a')
+  await bridge.invoke(key, 'relay_reply', { text: '回到同一来信' }, session.id, undefined, 'turn1')
+  await bridge.invoke(
+    key,
+    'relay_send',
+    { messageId: 'om_30', text: '切换到更早的话题' },
+    session.id,
+    undefined,
+    'turn1'
+  )
+  await bridge.invoke(key, 'relay_reply', { text: '继续反馈' }, session.id, undefined, 'turn1')
   const context = (await bridge.invoke(key, 'relay_context', { messageId: 'om_10' }, session.id)) as any
   assert.deepEqual([context.inherited, context.threadId, context.rootId], [true, 'omt_a', 'om_roota'])
   const reply = (n: number) =>
@@ -280,6 +299,11 @@ test('desktop queue remembers inherited topic addresses even when a conflicting 
   assert.deepEqual(
     posts.map((p) => [p.threadId, p.parentId]),
     [
+      ['omt_a', 'om_roota'],
+      [undefined, undefined],
+      ['omt_a', 'om_40'],
+      ['omt_b', 'om_rootb'],
+      ['omt_b', 'om_30'],
       ['omt_a', 'om_40'],
       ['omt_a', 'om_10'],
       ['omt_b', 'om_30'],

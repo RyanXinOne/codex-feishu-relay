@@ -147,6 +147,12 @@ test('MCP lists the new inputs and sends native images, MP4 with cover and files
       assert.ok(schema.properties?.markdown && schema.properties?.attachments)
       assert.ok(!schema.required?.includes('text'))
     }
+    for (const name of ['relay_reply', 'relay_send', 'relay_ask']) {
+      const schema = tools.find((t) => t.name === name)!.inputSchema
+      assert.deepEqual((schema.properties?.target as any).enum, ['source', 'group', 'topic'])
+      assert.ok(schema.properties?.threadId)
+      assert.ok(!schema.required?.includes('messageId'))
+    }
     for (const attachment of [
       image,
       { ...video, coverPath: image.path },
@@ -384,4 +390,48 @@ test('a disconnected MCP caller cannot finish sending a batch in the background'
   )
   assert.equal(uploads.length, 1)
   assert.equal(sent.length, 0)
+})
+
+test('a topic file can be reported to the group and progress sent back to the topic via the real SDK', async (t) => {
+  const { bridge, sent, uploads, group } = await fixture(t, async (c, _token, invoke) => {
+    const attachmentId = c.attachments![0].attachmentId
+    await invoke('relay_reply', {
+      target: 'group',
+      markdown: report,
+      mention: 'sender',
+      attachments: [{ kind: 'file', attachmentId }],
+    })
+    await invoke('relay_send', { target: 'source', text: '已同步到群里' })
+    return 'ok'
+  })
+  bridge.transport.resource = async function* (d) {
+    assert.equal(d.link.threadId, 'omt_payment')
+    yield Buffer.from('source data')
+  }
+  const event = envelope(
+    bot,
+    'ou_researcher',
+    '同步',
+    'om_payment',
+    'om_child',
+    group.chatId,
+    'omt_payment'
+  )
+  Object.assign(event.message, {
+    message_type: 'post',
+    content: JSON.stringify({
+      zh_cn: { content: [] },
+      files: [{ key: 'file_incoming', name: '训练.csv' }],
+    }),
+  })
+  assert.equal(await bridge.receive(bot.appId, event), 'ok')
+  assert.equal(uploads.length, 1)
+  assert.equal(uploads[0].bytes, 'source data')
+  assert.equal(sent.length, 2)
+  assert.match(sent[0].url, /messages\?receive_id_type=chat_id/)
+  assert.equal(sent[0].data.receive_id, group.chatId)
+  assert.equal(sent[0].data.reply_in_thread, undefined)
+  assert.match(JSON.stringify(sent[0].body), /ou_researcher/)
+  assert.match(sent[1].url, /om_payment\/reply/)
+  assert.equal(sent[1].data.reply_in_thread, true)
 })
