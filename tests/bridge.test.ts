@@ -40,7 +40,7 @@ test('access follows this machine for old and new groups and topics, unless expl
     const group = bridge.bind(app, 'oc_team', demoSessions[0])
     assert.equal(await bridge.receive(app, message('Full Access')), 'workspace')
     bridge.setDefaultAccess('full')
-    const topic = bridge.bind(app, 'oc_team', demoSessions[1], { threadId: 'omt_x' })
+    const topic = bridge.bind(app, 'oc_qa', demoSessions[1], { threadId: 'omt_x' })
     const fixed = bridge.bind(app, 'oc_product', demoSessions[2], { access: 'workspace' })
     assert.equal(bridge.route(fixed).access, 'workspace')
     assert.equal(bridge.route(topic).access, 'full')
@@ -56,7 +56,7 @@ test('access follows this machine for old and new groups and topics, unless expl
     assert.equal(
       await bridge.receive(
         app,
-        envelope(bot, 'ou_bot', 'hi', 'om_root', undefined, 'oc_team', 'omt_x', 'bot')
+        envelope(bot, 'ou_bot', 'hi', 'om_root', undefined, 'oc_qa', 'omt_x', 'bot')
       ),
       'full'
     )
@@ -203,7 +203,7 @@ test('no activation on plain name, other chat, another bot, private message or d
       { chat_id: 'oc_product' },
       { chat_type: 'p2p' },
       { thread_id: 'bad' },
-      { thread_id: 'omt_notlinked' },
+      { thread_id: 'omt_notlinked', chat_id: 'oc_product' },
     ].map((fields) => ({ ...sample, message: { ...sample.message, ...fields } })),
   ])
     assert.equal(bridge.receive(app, invalid), undefined)

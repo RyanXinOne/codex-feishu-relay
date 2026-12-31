@@ -937,7 +937,13 @@ try {
       // A second thread on the very same desktop MCP configuration. Here the
       // writer remains open but the initial turn has already finished.
       const groupId = (await rpc.call('thread/start', { cwd: home })).thread.id
-      const group = app.bridge.bind(link.appId, link.chatId, { ...link.session, id: groupId })
+      const group = app.bridge.bind(
+        link.appId,
+        'oc_idle',
+        { ...link.session, id: groupId },
+        {},
+        { chatId: 'oc_idle', name: '空闲测试' }
+      )
       const idle = Promise.withResolvers<void>(),
         replied = Promise.withResolvers<void>()
       rpc.onEvent = ({ method, params }) => {
@@ -958,7 +964,7 @@ try {
         '空闲中收到补充',
         undefined,
         'om_idle',
-        link.chatId
+        group.chatId
       )
       await app.bridge.receive(link.appId, next)
       assert.equal(app.bridge.errors.get(group.id), undefined)
@@ -974,7 +980,7 @@ try {
       const exited = once(rpc.child!, 'exit')
       rpc.close()
       await exited
-      const renewed = envelope(demoBots[0], 'ou_next', '独立恢复', undefined, 'om_release', link.chatId)
+      const renewed = envelope(demoBots[0], 'ou_next', '独立恢复', undefined, 'om_release', group.chatId)
       await app.bridge.receive(link.appId, renewed)
       assert.equal(app.bridge.errors.get(group.id), undefined)
       assert.equal(delivered.at(-1)?.text, '独立恢复成功')

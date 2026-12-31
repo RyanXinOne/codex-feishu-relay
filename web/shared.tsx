@@ -115,7 +115,7 @@ export function DestinationLabel({ link, bot }: { link: Link; bot?: Bot }) {
       <strong>
         {bot?.name || link.appId}{' '}
         <span className={'scope-tag ' + (link.threadId ? 'thread' : '')}>
-          {link.threadId ? '话题' : '群聊'}
+          {link.threadId ? '指定话题' : '群聊含全部话题'}
         </span>
       </strong>
       <small>{addressLabel(link, bot)}</small>

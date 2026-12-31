@@ -31,11 +31,12 @@ test('same bot routes two groups and two topics to separate Codex sessions with 
   })
   const g = bridge.bind(appId, group, demoSessions[0])
   const h = bridge.bind(appId, other, demoSessions[1])
-  const x = bridge.bind(appId, group, demoSessions[2], { threadId: 'omt_x' })
-  const y = bridge.bind(appId, group, demoSessions[3], { threadId: 'omt_y' })
-  assert.throws(() => bridge.bind(appId, group, demoSessions[4], { threadId: 'omt_x' }))
-  assert.throws(() => bridge.bind(appId, group, demoSessions[4], { threadId: 'om_invalid' }))
-  assert.throws(() => bridge.bind(appId, group, demoSessions[2], { threadId: 'omt_z' }))
+  const topics = 'oc_qa'
+  const x = bridge.bind(appId, topics, demoSessions[2], { threadId: 'omt_x' })
+  const y = bridge.bind(appId, topics, demoSessions[3], { threadId: 'omt_y' })
+  assert.throws(() => bridge.bind(appId, topics, demoSessions[4], { threadId: 'omt_x' }))
+  assert.throws(() => bridge.bind(appId, topics, demoSessions[4], { threadId: 'om_invalid' }))
+  assert.throws(() => bridge.bind(appId, topics, demoSessions[2], { threadId: 'omt_z' }))
   for (const link of [g, h, x, y]) {
     const incoming = input(
       link.chatId,
@@ -51,17 +52,23 @@ test('same bot routes two groups and two topics to separate Codex sessions with 
     )
     assert.equal(bridge.receive(appId, incoming), undefined)
   }
-  assert.equal(bridge.receive(appId, input(group, 'omt_other', 'om_other')), undefined)
-  assert.equal(bridge.receive(appId, input(other, 'omt_x', 'om_x')), undefined)
-  assert.equal(bridge.receive(appId, input(group, 'omt_x', 'om_y')), undefined)
-  assert.equal(bridge.receive(appId, input(group, undefined, 'om_x')), undefined)
+  assert.equal(await bridge.receive(appId, input(group, 'omt_other', 'om_other')), g.session.id)
+  assert.equal(posts.at(-1)?.threadId, 'omt_other')
+  assert.equal(await bridge.receive(appId, input(other, 'omt_x', 'om_x')), h.session.id)
+  assert.equal(posts.at(-1)?.chatId, other)
+  assert.equal(posts.at(-1)?.threadId, 'omt_x')
+  assert.equal(bridge.destinations().length, 4)
+  assert.equal(bridge.receive(appId, input(topics, 'omt_x', 'om_y')), undefined)
+  assert.equal(bridge.receive(appId, input(other, undefined, 'om_x')), undefined)
   bridge.change(x.id, false)
-  assert.equal(bridge.receive(appId, input(group, 'omt_x', 'om_x')), undefined)
+  assert.equal(bridge.receive(appId, input(topics, 'omt_x', 'om_x')), undefined)
   assert.equal(await bridge.receive(appId, input(group)), g.session.id)
   bridge.change(x.id)
+  assert.equal(bridge.receive(appId, input(topics, 'omt_x', 'om_x')), undefined)
   bridge.change(g.id, false)
   assert.equal(bridge.receive(appId, input(group)), undefined)
-  assert.equal(await bridge.receive(appId, input(group, 'omt_y', 'om_y')), y.session.id)
+  assert.equal(bridge.receive(appId, input(group, 'omt_other', 'om_other')), undefined)
+  assert.equal(await bridge.receive(appId, input(topics, 'omt_y', 'om_y')), y.session.id)
 })
 
 test('discovery works before binding and loses all special meaning once bound', async () => {
@@ -80,9 +87,9 @@ test('discovery works before binding and loses all special meaning once bound', 
 test('MCP always derives the address from the binding, including new topics and proactive messages', async () => {
   const { bridge, store, posts } = local()
   const groupKey = store.issue(bridge.bind(appId, group, demoSessions[0]).id)
-  const topicKey = store.issue(bridge.bind(appId, group, demoSessions[1], { threadId: 'omt_a' }).id)
+  const topicKey = store.issue(bridge.bind(appId, other, demoSessions[1], { threadId: 'omt_a' }).id)
   await assert.rejects(bridge.invoke(topicKey, 'relay_send', { text: 'unknown root' }))
-  await bridge.receive(appId, input(group, 'omt_a', 'om_a'))
+  await bridge.receive(appId, input(other, 'omt_a', 'om_a'))
   await bridge.invoke(topicKey, 'relay_send', { text: '主动联系', mention: 'ou_anyone' })
   assert.equal(posts.at(-1)?.rootId, 'om_a')
   assert.equal(posts.at(-1)?.threadId, 'omt_a')
@@ -92,7 +99,8 @@ test('MCP always derives the address from the binding, including new topics and 
   await assert.rejects(bridge.invoke(topicKey, 'relay_topic', { title: 'title', text: 'text' }))
   const topic = (await bridge.invoke(groupKey, 'relay_topic', { title: 'new', text: 'body' })) as any
   assert.equal(store.topicRoot(appId, group, topic.threadId), topic.rootId)
-  assert.equal(bridge.receive(appId, input(group, topic.threadId, topic.rootId)), undefined)
+  assert.equal(await bridge.receive(appId, input(group, topic.threadId, topic.rootId)), 'reply')
+  assert.equal(posts.at(-1)?.threadId, topic.threadId)
   assert.equal(((await bridge.invoke(groupKey, 'relay_context', {})) as any).mode, 'group')
   assert.equal(((await bridge.invoke(topicKey, 'relay_context', {})) as any).mode, 'topic')
 })
@@ -123,10 +131,10 @@ test('SDK payloads use the source message for group replies, the right thread fo
     return ''
   })
   const g = bridge.bind(appId, group, demoSessions[0])
-  bridge.bind(appId, group, demoSessions[1], { threadId: 'omt_t' })
+  bridge.bind(appId, other, demoSessions[1], { threadId: 'omt_t' })
   const quote = input(group, undefined, 'om_earlier')
   await bridge.receive(appId, quote)
-  const child = input(group, 'omt_t', 'om_t')
+  const child = input(other, 'omt_t', 'om_t')
   child.message.message_id = 'om_child'
   await bridge.receive(appId, child)
   assert.deepEqual(
@@ -155,4 +163,65 @@ test('SDK payloads use the source message for group replies, the right thread fo
     sent.slice(-2).map((p) => p.params.member_id_type),
     ['app_id', 'open_id']
   )
+  const inherited = input(group, 'omt_new', 'om_sent4')
+  await bridge.receive(appId, inherited)
+  assert.equal(sent.at(-1).path.message_id, inherited.message.message_id)
+  assert.equal(sent.at(-1).data.reply_in_thread, true)
+  assert.equal(bridge.errors.size, 0)
+})
+
+test('a group reserves every topic until unbound and topic mode reserves the group until cleared', async () => {
+  const { bridge, store, posts } = local(async (c) => c.destination.access)
+  const bindGroup = () => bridge.bind(appId, group, demoSessions[0], { access: 'full' })
+  const bindTopic = (n = 1) =>
+    bridge.bind(appId, group, demoSessions[n], { threadId: 'omt_' + n, access: 'workspace' })
+  const all = bindGroup()
+  const root = input(group, 'omt_1')
+  assert.equal(await bridge.receive(appId, root), 'full')
+  assert.equal(posts.at(-1)?.rootId, root.message.message_id)
+  assert.equal(
+    await bridge.receive(appId, input(group, 'omt_1', root.message.message_id, '/relay-id')),
+    'full'
+  )
+  assert.equal(posts.at(-1)?.threadId, 'omt_1')
+  assert.equal(store.resolve(appId, group, 'omt_1'), undefined)
+  assert.throws(bindTopic, /整个群聊/)
+  bridge.change(all.id, false)
+  assert.throws(() => bindTopic(2), /整个群聊/)
+  assert.equal(bridge.receive(appId, input(group, 'omt_1', root.message.message_id)), undefined)
+  bridge.change(all.id)
+  const first = bindTopic()
+  const second = bindTopic(2)
+  assert.equal(await bridge.receive(appId, input(group, 'omt_1', root.message.message_id)), 'workspace')
+  assert.equal(bridge.receive(appId, input(group, 'omt_3', 'om_root3')), undefined)
+  assert.throws(bindGroup, /解除全部话题/)
+  bridge.change(first.id)
+  bridge.change(second.id, false)
+  assert.throws(bindGroup, /解除全部话题/)
+  bridge.change(second.id)
+  bindGroup()
+  assert.equal(await bridge.receive(appId, input(group, 'omt_1', root.message.message_id)), 'full')
+})
+
+test('two local bots independently choose group or topic mode for the same room', async () => {
+  const demo = new Demo()
+  const bridge = new Bridge(
+    new Store(':memory:'),
+    demoBots,
+    demo,
+    async (c) => c.destination.link.session.id
+  )
+  demo.bridge = bridge
+  const second = demoBots[1]
+  bridge.bind(appId, group, demoSessions[0])
+  bridge.bind(second.appId, group, demoSessions[1], { threadId: 'omt_x' })
+  assert.equal(await bridge.receive(appId, input(group, 'omt_x', 'om_x')), demoSessions[0].id)
+  assert.equal(
+    await bridge.receive(
+      second.appId,
+      envelope(second, 'ou_user', '你好', 'om_x', undefined, group, 'omt_x')
+    ),
+    demoSessions[1].id
+  )
+  assert.equal(bridge.receive(second.appId, envelope(second, 'ou_user', '你好')), undefined)
 })

@@ -199,17 +199,17 @@ try {
   await once(app.server, 'listening')
   const state = (i: number) => resident.status(bridge.store.link(links[i].id) ?? links[i]).state
   const allOwned = () => until(() => links.every((_, i) => state(i) === 'owned'), 'all owned')
-  const send = (i: number, id: string) =>
+  const send = (i: number, id: string, inherited = false) =>
     bridge.receive(
       links[i].appId,
       envelope(
         demoBots[0],
         'ou_' + i,
         id,
-        i === 2 ? demoTopics[0].rootId : undefined,
+        inherited ? 'om_inherited' : i === 2 ? demoTopics[0].rootId : undefined,
         id,
         links[i].chatId,
-        links[i].threadId,
+        inherited ? 'omt_inherited' : links[i].threadId,
         'bot'
       )
     )
@@ -268,7 +268,7 @@ try {
   await until(() => gated.size === 3, 'three active turns')
   assert.match((await change('onDemand')).error, /正在工作/)
   assert.equal((await request()).deliveryMode, 'resident')
-  const follow = links.map((_, i) => send(i, 'om_more' + i))
+  const follow = links.map((_, i) => send(i, 'om_more' + i, i === 0))
   await until(() => steered.size === 3, 'three native steers')
   release.resolve()
   await Promise.all([...first, ...follow])
@@ -278,16 +278,18 @@ try {
     assert.ok(observed.some((b) => b.includes('om_gate' + i) && b.includes('om_more' + i)))
     const post = posts.find((p) => p.text === 'reply om_more' + i)
     assert.equal(post?.to, 'ou_' + i)
-    assert.equal(post?.threadId, link.threadId)
+    assert.equal(post?.threadId, i === 0 ? 'omt_inherited' : link.threadId)
+    if (i === 0) assert.equal(post?.rootId, 'om_inherited')
     assert.equal(post?.chatId, link.chatId)
     const turns = await reader.call('thread/turns/list', { threadId: ids[i], itemsView: 'notLoaded' })
     assert.equal(turns.data.length, 2)
   }
   console.log(
-    'One App Server, three simultaneous turns and native steers, correctly scoped real MCP calls OK'
+    'One App Server, native steers and MCP replies to a group, an inherited topic and an independent topic OK'
   )
   await send(0, 'om_next')
   assert.equal(posts.at(-1)?.text, 'reply om_next')
+  assert.equal(posts.at(-1)?.threadId, undefined)
   const question = send(2, 'om_ask')
   await until(() => bridge.questions.state(links[2].id) === 'answer', 'ask')
   assert.match((await change('onDemand')).error, /等待回答/)
@@ -328,8 +330,10 @@ try {
   assert.equal((await request()).deliveryMode, 'onDemand')
   for (const threadId of ids) await reader.call('thread/resume', { ...params, threadId })
   for (const threadId of ids) await reader.call('thread/unsubscribe', { threadId })
-  await send(1, 'om_classic')
+  await send(1, 'om_classic', true)
   assert.equal(posts.at(-1)?.text, 'reply om_classic')
+  assert.equal(posts.at(-1)?.threadId, 'omt_inherited')
+  assert.equal(posts.at(-1)?.rootId, 'om_inherited')
   assert.equal(resident.pid, undefined)
   assert.ok((await change('resident')).ok)
   await allOwned()

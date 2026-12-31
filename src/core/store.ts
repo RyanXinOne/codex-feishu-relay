@@ -47,6 +47,18 @@ export class Store {
         throw e
       }
     }
+    // Keep overlapping pre-upgrade records, but pause their subscriptions and credentials.
+    const covered = this.db
+      .prepare(
+        `
+      SELECT t.body FROM links t JOIN links g ON g.app=t.app AND g.chat=t.chat
+      WHERE g.thread='' AND t.thread<>''`
+      )
+      .all()
+    for (const row of covered) {
+      const topic = read(row)!
+      if (topic.enabled) this.change(topic.id, false)
+    }
     this.prune()
   }
   // Import the binding data just once, without touching the previous database or its history.
@@ -133,6 +145,17 @@ export class Store {
         .get(app, chat, thread ?? '')
     )
   }
+  // Pausing a binding preserves its scope. Different bots are independent.
+  checkScope(app: string, chat: string, thread?: string) {
+    if (thread) {
+      check(!this.resolve(app, chat), '该机器人已绑定整个群聊，包含全部话题。请先解除群聊绑定。')
+    } else {
+      const topics = this.db
+        .prepare("SELECT 1 FROM links WHERE app=? AND chat=? AND thread<>'' LIMIT 1")
+        .get(app, chat)
+      check(!topics, '该机器人在此群已有话题绑定。请先解除全部话题绑定，再绑定整个群聊。')
+    }
+  }
   topics(): Topic[] {
     return this.db
       .prepare(
@@ -160,6 +183,7 @@ export class Store {
   bind(link: Link, rootId?: string) {
     this.db.exec('SAVEPOINT create_binding')
     try {
+      this.checkScope(link.appId, link.chatId, link.threadId)
       if (rootId) {
         const { appId, chatId, threadId } = link
         check(
@@ -180,9 +204,10 @@ export class Store {
   change(id: string, enabled?: boolean) {
     const link = this.link(id)
     check(link, '找不到绑定')
+    if (enabled && link.threadId) this.checkScope(link.appId, link.chatId, link.threadId)
     if (enabled === undefined) {
       this.db.prepare('DELETE FROM links WHERE id=?').run(id)
-      this.db.prepare('DELETE FROM history_sync WHERE link=?').run(id)
+      this.db.prepare('DELETE FROM history_sync WHERE link=? OR instr(link,?)=1').run(id, id + '#')
     } else
       this.db
         .prepare('UPDATE links SET body=?,digest=CASE WHEN ? THEN digest ELSE NULL END WHERE id=?')

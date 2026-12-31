@@ -320,6 +320,7 @@ export function createService({
         return topics.read(transport, body.appId, body.chatId, body.cursor)
       }
       case 'bind': {
+        store.checkScope(body.appId, body.chatId, body.threadId)
         // Recheck membership on submit. A browser cannot assert a name or grant invitations.
         const room = await selectedRoom(body.appId, body.chatId)
         // Accept only a result from this room's history or a topic already observed in this room.

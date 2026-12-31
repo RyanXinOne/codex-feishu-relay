@@ -19,7 +19,7 @@ const wire = z
   .object({
     sender: z.string(),
     to: z.string().optional(),
-    chatId: z.enum(['oc_team', 'oc_product']),
+    chatId: z.enum(['oc_team', 'oc_product', 'oc_qa']),
     threadId: z.string().optional(),
     rootId: z.string().optional(),
     parentId: z.string().optional(),
@@ -145,9 +145,33 @@ async function verify(ports: number[], monitor: Wire[], root: string) {
         assert.fail('missing reply in the bound conversation')
       })
     )
-    console.log(people[source] + ' → ' + people[target] + ' OK (ordinary @, 2 groups + 1 topic)')
+    const token = (await (await request(source, { op: 'token', id: from.links[0].id })).json()).token
+    const created = await request(
+      source,
+      {
+        tool: 'relay_topic',
+        args: { title: '训练结果', text: '进度如何？', mention: to.bots[0].openId },
+      },
+      token
+    )
+    assert.ok(created.ok)
+    const { threadId, rootId, messageId } = await created.json()
+    assert.ok(threadId && rootId && messageId)
+    const received = () => monitor.find((m) => m.sender === to.bots[0].openId && m.parentId === messageId)
+    for (let i = 0; !received() && i < 100; i++) await wait(40)
+    const reply = received()
+    assert.ok(reply)
+    assert.equal(reply.threadId, threadId)
+    assert.equal(reply.rootId, rootId)
+    assert.ok(reply.text.includes(to.links[0].session.name))
+    console.log(
+      people[source] +
+        ' → ' +
+        people[target] +
+        ' OK (2 groups, a separately bound topic and a new group-managed topic)'
+    )
   }
-  assert.equal(monitor.length, 12)
+  assert.equal(monitor.length, 18)
 }
 async function main() {
   const ports = [await freePort(), await freePort()]

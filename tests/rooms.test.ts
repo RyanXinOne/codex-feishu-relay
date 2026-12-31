@@ -75,17 +75,22 @@ test('discovering a room does not grant it access. Its group and topic bindings 
     assert.throws(() => b.bind(appId, room.chatId, demoSessions[0]))
     const group = b.bind(appId, room.chatId, demoSessions[0], {}, room)
     const key = b.store.issue(group.id)
-    assert.equal(b.receive(appId, msg('话题未绑定', 'omt_topic')), undefined)
-    b.bind(appId, room.chatId, demoSessions[1], { threadId: 'omt_topic' }, room)
+    assert.equal(await b.receive(appId, msg('话题继承', 'omt_topic')), demoSessions[0].id)
+    const topic = () => b.bind(appId, room.chatId, demoSessions[1], { threadId: 'omt_topic' }, room)
+    assert.throws(topic, /整个群聊/)
     b.close()
     b.store.db.close()
     b = open()
     assert.deepEqual(local.rooms, [])
     assert.equal(await b.receive(appId, msg('群聊')), demoSessions[0].id)
-    assert.equal(await b.receive(appId, msg('话题', 'omt_topic')), demoSessions[1].id)
+    assert.equal(await b.receive(appId, msg('话题', 'omt_topic')), demoSessions[0].id)
     assert.equal(((await b.invoke(key, 'relay_context', {})) as any).chatId, room.chatId)
     await assert.rejects(b.invoke(key, 'relay_invite', { memberId: 'ou_user' }), /未开启邀请/)
     b.change(group.id)
+    topic()
+    b.close()
+    b.store.db.close()
+    b = open()
     assert.equal(b.receive(appId, msg('已解绑')), undefined)
     assert.equal(await b.receive(appId, msg('独立话题', 'omt_topic')), demoSessions[1].id)
   } finally {
@@ -178,6 +183,14 @@ test('authenticated picker rechecks the selected bot at bind time, ignores stale
       bot.rooms.map((r) => r.chatId)
     )
     assert.equal((await action(bind)).status, 400)
+    const groupLink = app.bridge.store.resolve(appId, 'oc_product')!
+    for (const enabled of [true, false]) {
+      if (!enabled) app.bridge.change(groupLink.id, false)
+      const rejected = await action({ ...bind, chatId: 'oc_product', threadId: 'omt_contract_product' })
+      assert.equal(rejected.status, 400)
+      assert.match((await rejected.json()).error, /整个群聊/)
+    }
+    app.bridge.change(groupLink.id)
     const identified = { ...bind, chatId: 'oc_product', threadId: 'omt_unique' }
     assert.equal((await action(identified)).status, 400)
     app.bridge.receive(

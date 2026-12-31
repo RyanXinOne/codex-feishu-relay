@@ -190,7 +190,7 @@ test('live and incremental images are native Codex input; files and videos stay 
   assert.doesNotMatch(forward(c, 'queue'), /base64|data:image/)
   assert.equal((await sharp(items[0].preview!).metadata()).width, 1600)
   assert.deepEqual(readFileSync(items[0].path!), png)
-  const other = bridge.bind(bot.appId, chat, demoSessions[1], {
+  const other = bridge.bind(bot.appId, 'oc_product', demoSessions[1], {
     threadId: 'omt_other',
     rootId: 'om_other',
   })
@@ -381,4 +381,41 @@ test('references expire after 24 hours, later history obtains a fresh reference'
   await assert.rejects(read(id), /过期/)
   assert.notEqual(await get(), id)
   assert.equal(downloads.length, 0)
+})
+
+test('desktop inherited topic media stays in the source topic and is revoked when the group is paused', async (t) => {
+  const { bridge, key, link, rows, downloads } = fixture(
+    t,
+    async (_c, _k, _invoke, _signal, _ready, external) => {
+      external('queue')
+      return ''
+    }
+  )
+  rows.push(
+    { ...row(5, 'file', file), thread_id: 'omt_media' },
+    { ...row(6, 'image', picture), thread_id: 'omt_other' },
+    row(7, 'image', picture)
+  )
+  const ev = event(10)
+  Object.assign(ev.message, { thread_id: 'omt_media', root_id: 'om_root' })
+  await bridge.receive(bot.appId, ev)
+  const context = (args: object) =>
+    bridge.invoke(key, 'relay_context', args, link.session.id) as Promise<{ attachments: Attachment[] }>
+  const { attachments } = await context({ messageId: 'om_10' })
+  assert.deepEqual(
+    attachments.map((a) => a.messageId),
+    ['om_10', 'om_10', 'om_10', 'om_5']
+  )
+  assert.deepEqual(
+    downloads.map((r) => r.messageId),
+    ['om_10']
+  )
+  const attachmentId = attachments.at(-1)!.attachmentId
+  await assert.rejects(context({ attachmentId }), /messageId/)
+  const fileContext = await context({ messageId: 'om_10', attachmentId })
+  assert.equal(fileContext.attachments[0].status, 'ready')
+  bridge.change(link.id, false)
+  bridge.change(link.id, true)
+  await assert.rejects(context({ attachmentId }), /附件引用过期/)
+  await assert.rejects(context({ messageId: 'om_10' }), /messageId/)
 })

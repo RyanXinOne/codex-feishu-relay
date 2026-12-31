@@ -66,7 +66,13 @@ test('upgrade imports bindings, topic addresses and credentials only once and le
       session: demoSessions[0],
       enabled: true,
     }
-    const thread = { ...link, id: 'two', threadId: 'omt_x', session: demoSessions[1] }
+    const thread = {
+      ...link,
+      chatId: 'oc_topics',
+      id: 'two',
+      threadId: 'omt_x',
+      session: demoSessions[1],
+    }
     legacy.bind(link)
     legacy.bind(thread)
     legacy.observe({ ...thread, rootId: 'om_x' })
@@ -76,7 +82,7 @@ test('upgrade imports bindings, topic addresses and credentials only once and le
     const current = new Store(file, previous)
     assert.deepEqual(current.resolve(lin.appId, 'oc_pilot'), link)
     assert.deepEqual(current.authorize(key), thread)
-    assert.equal(current.topicRoot(lin.appId, 'oc_pilot', 'omt_x'), 'om_x')
+    assert.equal(current.topicRoot(lin.appId, 'oc_topics', 'omt_x'), 'om_x')
     assert.equal(current.db.prepare("SELECT name FROM sqlite_master WHERE name='jobs'").get(), undefined)
     current.change(link.id)
     current.db.close()
@@ -176,5 +182,45 @@ test('live console requires a separate admin key and refuses simulated inputs, w
     app.bridge.store.db.close()
     delete process.env[lin.secretEnv!]
     rmSync(tmp, { recursive: true, force: true })
+  }
+})
+
+test('upgrading an overlapping legacy group and topic keeps topic settings paused until explicitly enabled', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'relay-overlap-'))
+  const file = join(dir, 'live-chat.sqlite')
+  const group = { id: 'g', appId: lin.appId, chatId: 'oc_pilot', session: demoSessions[0], enabled: true }
+  const topic = {
+    ...group,
+    id: 't',
+    session: demoSessions[1],
+    threadId: 'omt_pilot',
+    topicName: '旧话题',
+    access: 'workspace' as const,
+  }
+  try {
+    const before = new Store(file)
+    before.bind(topic, 'om_pilot')
+    const key = before.issue(topic.id)
+    // Recreate a v1.2 database, bypassing the new mutual exclusion on creation.
+    before.db
+      .prepare('INSERT INTO links(id,app,chat,thread,session,body) VALUES(?,?,?,?,?,?)')
+      .run(group.id, group.appId, group.chatId, '', group.session.id, JSON.stringify(group))
+    before.db.close()
+    const after = new Store(file)
+    assert.deepEqual(after.link(group.id), group)
+    assert.deepEqual(after.link(topic.id), { ...topic, enabled: false })
+    assert.equal(after.authorize(key), undefined)
+    assert.throws(() => after.change(topic.id, true), /整个群聊/)
+    after.change(group.id, false)
+    assert.throws(() => after.change(topic.id, true), /整个群聊/)
+    after.change(group.id, true)
+    after.change(group.id)
+    assert.equal(after.link(topic.id)?.enabled, false)
+    after.change(topic.id, true)
+    assert.deepEqual(after.link(topic.id), topic)
+    assert.equal(after.topicRoot(topic.appId, topic.chatId, topic.threadId), 'om_pilot')
+    after.db.close()
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
   }
 })

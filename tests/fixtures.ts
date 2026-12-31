@@ -34,6 +34,7 @@ export function demoBot(name: string, index: number): Bot {
     rooms: [
       { name: '研发协作群', chatId: 'oc_team', allowInvite: false },
       { name: '产品联调群', chatId: 'oc_product', allowInvite: false },
+      { name: '测试验证群', chatId: 'oc_qa', allowInvite: false },
     ],
   }
 }
@@ -184,7 +185,7 @@ export function seed(b: Bridge, sessions = demoSessions) {
   for (const bot of b.bots)
     for (const room of bot.rooms)
       for (const topic of demoTopics) {
-        const suffix = room.chatId === 'oc_team' ? '' : '_product'
+        const suffix = room.chatId === 'oc_product' ? '_product' : ''
         b.store.observe({
           appId: bot.appId,
           chatId: room.chatId,
@@ -197,7 +198,7 @@ export function seed(b: Bridge, sessions = demoSessions) {
   const primary = b.bots[0].appId
   b.bind(primary, 'oc_team', sessions[0])
   b.bind(primary, 'oc_product', sessions[1])
-  b.bind(primary, 'oc_team', sessions[2], { threadId: 'omt_payment', topicName: '支付回归' })
+  b.bind(primary, 'oc_qa', sessions[2], { threadId: 'omt_payment', topicName: '支付回归' })
 }
 
 export function testApp({

@@ -1,5 +1,6 @@
 import {
   check,
+  historyKey,
   Problem,
   safeError,
   type Destination,
@@ -122,7 +123,7 @@ export class HistoryReader {
     d: Destination,
     current: Incoming,
     signal: AbortSignal,
-    previous = this.store.checkpoint(d.link.id)
+    previous = this.store.checkpoint(historyKey(d))
   ): Promise<Selection> {
     const mode = previous ? 'incremental' : 'recent'
     try {

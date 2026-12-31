@@ -64,7 +64,7 @@ test('only a live @ pulls background, skips self, repeated and deleted records a
   const quiet = trigger(1)
   quiet.message.mentions = []
   assert.equal(bridge.receive(app, quiet), undefined)
-  assert.equal(bridge.receive(app, trigger(2, 'omt_unknown')), undefined)
+  assert.equal(bridge.receive(app, trigger(2, 'omt_unknown', 'oc_product')), undefined)
   assert.equal(queries.length, 0)
   rows.push(
     row(11),
@@ -210,15 +210,15 @@ test('first 20, then latest 50 from multiple Feishu pages, plus an independent 2
 })
 test('topic history is isolated from both the group and other topics, with an independent watermark', async () => {
   const { bridge, turns, rows, link, store, read } = fixture()
-  const topic = bridge.bind(app, chat, demoSessions[1], { threadId: 'omt_a' })
+  const topic = bridge.bind(app, 'oc_product', demoSessions[1], { threadId: 'omt_a', rootId: 'om_root' })
   rows.push(
     row(8, { thread_id: 'omt_b' }),
     row(7, { thread_id: 'omt_a', chat_id: 'oc_other' }),
-    row(6, { thread_id: 'omt_a' }),
+    row(6, { thread_id: 'omt_a', chat_id: 'oc_product' }),
     row(5),
-    row(4, { message_id: 'om_root' })
+    row(4, { message_id: 'om_root', chat_id: 'oc_product' })
   )
-  await bridge.receive(app, trigger(10, 'omt_a'))
+  await bridge.receive(app, trigger(10, 'omt_a', 'oc_product'))
   await bridge.receive(app, trigger(15))
   assert.deepEqual(ids(turns[0]), ['om_root', 'om_6'])
   assert.deepEqual(ids(turns[1]), ['om_5'])
@@ -344,7 +344,7 @@ test('the watermark survives restart without storing history bodies, sender meta
 })
 test('SDK uses second precision for chat and no server-side range for thread requests', async () => {
   const { bridge, link } = fixture()
-  const topic = bridge.bind(app, chat, demoSessions[1], { threadId: 'omt_t' })
+  const topic = bridge.bind(app, 'oc_product', demoSessions[1], { threadId: 'omt_t' })
   const feishu = new Feishu([])
   const logged: unknown[] = []
   feishu.clients.set(app, {

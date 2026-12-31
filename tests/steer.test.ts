@@ -173,3 +173,108 @@ test('a shared interactive run cannot publish its local answer automatically', a
   assert.equal(store.checkpoint(link.id), undefined)
   assert.match(bridge.errors.get(link.id)!, /未通过 MCP/)
 })
+
+test(
+  'a group turn can be steered from two inherited topics without mixing addresses or history',
+  { timeout: 5000 },
+  async () => {
+    const collected: Conversation[] = []
+    const finish = Promise.withResolvers<string>()
+    const steered = Promise.withResolvers<void>()
+    let invoke!: Invoke
+    let calls = 0
+    const { store, bridge, link, demo, send, posts } = local(async (c, _key, call, _signal, ready) => {
+      calls++
+      invoke = call
+      collected.push(c)
+      ready(async (extra) => {
+        collected.push(extra)
+        if (collected.length === 4) steered.resolve()
+        return true
+      })
+      return finish.promise
+    })
+    const topics = [undefined, 'omt_a', 'omt_b']
+    demo.listHistory = async () => ({
+      items: topics.flatMap((thread_id, index) =>
+        [5, 25].map((n) => ({
+          message_id: 'om_line' + index + '_' + n,
+          chat_id: link.chatId,
+          thread_id,
+          create_time: String(base + n),
+          body: { content: (thread_id ?? 'group') + n },
+        }))
+      ),
+    })
+    const topic = (name: string, n: number) => {
+      const data = envelope(
+        bot,
+        'ou_' + n,
+        '工作',
+        'om_root_' + name,
+        'om_' + n,
+        link.chatId,
+        'omt_' + name
+      )
+      data.message.create_time = String(base + n)
+      return bridge.receive(app, data)
+    }
+    const work = [send(10), topic('a', 20), topic('b', 30), topic('a', 40)]
+    await steered.promise
+    await new Promise((resolve) => setImmediate(resolve))
+    assert.equal(calls, 1)
+    assert.deepEqual(
+      collected.map((c) => c.destination.link.id),
+      Array(4).fill(link.id)
+    )
+    assert.deepEqual(
+      collected.map((c) => c.history?.messages.map((m) => m.text)),
+      [['group5'], ['omt_a5'], ['omt_b5', 'omt_b25'], ['omt_a25']]
+    )
+    const addr = JSON.parse(forward(collected[1])).replyTo
+    assert.deepEqual(
+      [addr.mode, addr.threadId, addr.rootId, addr.inherited],
+      ['topic', 'omt_a', 'om_root_a', true]
+    )
+    const lookup = (await invoke('relay_context', { messageId: 'om_30' })) as any
+    assert.equal(lookup.bindingId, link.id)
+    assert.equal(lookup.threadId, 'omt_b')
+    assert.equal(lookup.inherited, true)
+    assert.deepEqual(
+      lookup.received.map((m: any) => m.threadId),
+      [...topics, 'omt_a']
+    )
+    const manual = (await invoke('relay_history', { messageId: 'om_30' })) as History
+    assert.deepEqual(
+      manual.messages.map((m) => m.text),
+      ['omt_b5', 'omt_b25']
+    )
+    await assert.rejects(invoke('relay_send', { text: '位置不明确' }), /messageId/)
+    await assert.rejects(
+      invoke('relay_topic', { messageId: 'om_30', title: '错误', text: '错误' }),
+      /普通群聊/
+    )
+    await invoke('relay_send', { text: '进度', messageId: 'om_30' })
+    await invoke('relay_reply', { markdown: '**结论**', messageId: 'om_10', mention: 'sender' })
+    await invoke('relay_reply', { text: '结果', messageId: 'om_20', mention: 'sender' })
+    await invoke('relay_send', { text: '在群里', messageId: 'om_10' })
+    await invoke('relay_reply', { text: '继续', messageId: 'om_40' })
+    finish.resolve('')
+    await Promise.all(work)
+    assert.deepEqual(
+      posts.map((p) => [p.threadId, p.parentId, p.to]),
+      [
+        ['omt_b', 'om_root_b', undefined],
+        [undefined, 'om_10', 'ou_10'],
+        ['omt_a', 'om_20', 'ou_20'],
+        [undefined, undefined, undefined],
+        ['omt_a', 'om_40', undefined],
+      ]
+    )
+    assert.equal(store.checkpoint(link.id)?.messageId, 'om_10')
+    assert.equal(bridge.errors.size, 0)
+    assert.equal(store.db.prepare('SELECT COUNT(*) n FROM history_sync').get()?.n, 3)
+    bridge.change(link.id)
+    assert.equal(store.db.prepare('SELECT COUNT(*) n FROM history_sync').get()?.n, 0)
+  }
+)

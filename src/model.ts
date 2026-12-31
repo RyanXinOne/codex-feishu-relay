@@ -84,10 +84,16 @@ export type Link = ThreadScope & {
   access?: Access
   enabled: boolean
 }
-export type Destination = { bot: Bot; room: Room; link: Link; access: Access }
+// An inherited topic retains the group's binding ID, session and permissions.
+// Its effective link carries the thread for Feishu I/O only, never for storage.
+export type Destination = { bot: Bot; room: Room; link: Link; access: Access; inherited?: true }
+export function historyKey(d: Destination) {
+  return d.inherited ? d.link.id + '#' + d.link.threadId : d.link.id
+}
 // A single in-memory event. Exact Feishu content and mention keys stay untouched.
 export type Incoming = {
   messageId: string
+  threadId?: string
   rootId: string
   createdAt?: number
   type: string
@@ -228,7 +234,7 @@ const text = z
 export const messageIdSchema = z.string().regex(/^om_[\w-]+$/)
 const messageId = messageIdSchema
   .optional()
-  .describe('本轮飞书输入中的 replyTo.messageId，多人插话时用于选定对应的来信')
+  .describe('用来信的 replyTo.messageId 选定原群或原话题。同一轮有多个位置时，发送消息必须指定')
 const localFile = z
   .string()
   .min(1)
@@ -238,7 +244,7 @@ const upload = z
   .object({
     kind: z.enum(['image', 'video', 'file']).describe('图片、可播放的 MP4 视频或普通文件'),
     path: localFile.optional().describe('绑定会话工作目录内的文件，支持相对或绝对路径'),
-    attachmentId: z.string().uuid().optional().describe('原样发回本绑定的附件，与 path 二选一'),
+    attachmentId: z.string().uuid().optional().describe('原样发回原群或原话题的附件，与 path 二选一'),
     coverPath: localFile.optional().describe('仅视频可指定本地封面图片'),
   })
   .strict()
@@ -276,7 +282,7 @@ export const toolInput = {
         .string()
         .uuid()
         .optional()
-        .describe('只取已在此绑定返回过的指定附件，含预览和本机路径'),
+        .describe('只取已在原群或原话题返回过的指定附件，含预览和本机路径'),
     })
     .strict(),
   relay_history: historyInput,

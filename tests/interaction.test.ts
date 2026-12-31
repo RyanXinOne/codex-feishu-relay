@@ -22,12 +22,12 @@ function setup(run: Run) {
   const bridge = new Bridge(new Store(':memory:'), [bot], demo, run, key)
   demo.bridge = bridge
   demo.forward = (message) => posts.push(message)
-  const link = bridge.bind(app, 'oc_team', demoSessions[0], { threadId: topic.threadId })
+  const link = bridge.bind(app, 'oc_product', demoSessions[0], { threadId: topic.threadId })
   const other = bridge.bind(app, 'oc_team', demoSessions[1])
   const send = (text: string, sender = 'user', from = 'ou_other', id?: string) => {
     return bridge.receive(
       app,
-      envelope(bot, from, text, topic.rootId, id, 'oc_team', topic.threadId, sender)
+      envelope(bot, from, text, topic.rootId, id, 'oc_product', topic.threadId, sender)
     )
   }
   const quote = (post: WireMessage, text: string, sender = 'user', from = 'ou_other') =>
@@ -104,7 +104,7 @@ test('natural approval uses only the operation and the human reply in the correc
     '可以，继续吧',
     topic.rootId,
     undefined,
-    'oc_team',
+    'oc_product',
     topic.threadId
   )
   stale.message.create_time = String(Date.now() - 10000)
@@ -115,7 +115,7 @@ test('natural approval uses only the operation and the human reply in the correc
     '可以，继续吧',
     topic.rootId,
     undefined,
-    'oc_team',
+    'oc_product',
     topic.threadId
   )
   bare.message.mentions = []
@@ -319,7 +319,7 @@ test('only a human mentioning this bot in the exact topic can grant once, includ
     '批准',
     topic.rootId,
     undefined,
-    'oc_team',
+    'oc_product',
     topic.threadId,
     'user',
     posts[0].messageId
@@ -462,7 +462,7 @@ test('direct @ preserves free text and caller for Codex across group, topic, hum
     '原话题来信',
     topic.rootId,
     undefined,
-    'oc_team',
+    'oc_product',
     topic.threadId
   )
   void Promise.all([bridge.receive(app, group), bridge.receive(app, thread)])
@@ -496,7 +496,16 @@ test('direct @ preserves free text and caller for Codex across group, topic, hum
       shared: false,
     },
   })
-  const peer = envelope(bot, 'ou_peer', '预发', topic.rootId, undefined, 'oc_team', topic.threadId, 'app')
+  const peer = envelope(
+    bot,
+    'ou_peer',
+    '预发',
+    topic.rootId,
+    undefined,
+    'oc_product',
+    topic.threadId,
+    'app'
+  )
   assert.equal(bridge.receive(app, peer), undefined)
   assert.equal(bridge.questions.state(link.id), undefined)
   assert.partialDeepStrictEqual(await y, {
@@ -583,7 +592,7 @@ test('root-only topic decision requires a current, single approval and a real hu
     '批准',
     topic.rootId,
     undefined,
-    'oc_team',
+    'oc_product',
     topic.threadId,
     'user',
     topic.rootId
@@ -1013,3 +1022,61 @@ test('auto-review rejection and sandbox failures notify once per item with no ra
   assert.match(notices[1], /权限/)
   assert.doesNotMatch(notices.join(' '), /hidden|private/)
 })
+
+test(
+  'group and inherited topics cannot answer or approve on behalf of one another',
+  { timeout: 5000 },
+  async (t) => {
+    const finish = Promise.withResolvers<string>()
+    let live!: Interaction
+    let question!: Promise<unknown>
+    const { bridge, other, posts } = setup(
+      async (_c, _token, invoke, signal, ready, _external, dialog) => {
+        live = dialog!
+        ready(async () => true)
+        question = invoke('relay_ask', { messageId: 'om_group', question: '群里选哪个？' })
+        return finish.promise
+      }
+    )
+    t.after(() => bridge.close())
+    const sendAt = (id: string, text: string, name?: string) =>
+      bridge.receive(
+        app,
+        envelope(
+          bot,
+          'ou_person',
+          text,
+          name ? 'om_root' + name : undefined,
+          'om_' + id,
+          other.chatId,
+          name ? 'omt_' + name : undefined
+        )
+      )
+    const group = sendAt('group', '开始')
+    await tick()
+    const a = sendAt('a', '接着做', 'a')
+    await tick()
+    const { ask } = live.capture!()
+    const b = sendAt('b', '另一件事', 'b')
+    await tick()
+    const signal = AbortSignal.timeout(3000)
+    const approval = ask({ text: '授权运行检查？', approval: true }, signal)
+    await tick()
+    assert.equal(posts.at(-1)?.threadId, 'omt_a')
+    assert.equal(bridge.questions.state(other.id), 'approval')
+    sendAt('other_yes', '批准', 'b')
+    await tick()
+    assert.equal(bridge.questions.state(other.id), 'approval')
+    sendAt('here_no', '拒绝', 'a')
+    assert.equal(await approval, 'decline')
+    assert.equal(bridge.questions.state(other.id), 'answer')
+    sendAt('other_answer', '话题选择丙', 'b')
+    await tick()
+    assert.equal(bridge.questions.state(other.id), 'answer')
+    sendAt('group_answer', '群聊选择甲')
+    assert.equal(((await question) as any).answer, '群聊选择甲')
+    finish.resolve('')
+    await Promise.all([group, a, b])
+    assert.equal(bridge.errors.size, 0)
+  }
+)

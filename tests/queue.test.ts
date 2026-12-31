@@ -237,3 +237,57 @@ if(command==='queue'){
     }
   }
 )
+
+test('desktop queue remembers inherited topic addresses even when a conflicting topic binding is attempted', async () => {
+  const inputs: Conversation[] = []
+  const { bridge, key, link, posts, demo, store, send } = local(async (...args) => {
+    inputs.push(args[0])
+    return queue(...args)
+  })
+  const reads: [string | undefined, number | undefined][] = []
+  demo.listHistory = async (d, q) => {
+    reads.push([d.link.threadId, q.since])
+    return { items: [] }
+  }
+  const topic = (id: string, n: number) => {
+    const ev = envelope(bot, 'ou_a', '排队', 'om_root' + id, 'om_' + n, link.chatId, 'omt_' + id)
+    ev.message.create_time = String(start + n)
+    return bridge.receive(bot.appId, ev)
+  }
+  await Promise.all([topic('a', 10), send(20), topic('b', 30), topic('a', 40)])
+  assert.deepEqual(reads, [
+    ['omt_a', undefined],
+    [undefined, undefined],
+    ['omt_b', undefined],
+    ['omt_a', start + 10],
+  ])
+  assert.equal(inputs.length, 4)
+  await assert.rejects(bridge.invoke(key, 'relay_send', { text: '遗漏位置' }, session.id), /messageId/)
+  const context = (await bridge.invoke(key, 'relay_context', { messageId: 'om_10' }, session.id)) as any
+  assert.deepEqual([context.inherited, context.threadId, context.rootId], [true, 'omt_a', 'om_roota'])
+  const reply = (n: number) =>
+    bridge.invoke(key, 'relay_reply', { messageId: 'om_' + n, text: '完成' }, session.id)
+  await reply(40)
+  await reply(10)
+  assert.equal(store.checkpoint(link.id), undefined)
+  assert.throws(
+    () => bridge.bind(bot.appId, link.chatId, demoSessions[1], { threadId: 'omt_b' }),
+    /整个群聊/
+  )
+  await reply(30)
+  await reply(20)
+  assert.equal(bridge.awaitingReply(link.id), false)
+  assert.deepEqual(
+    posts.map((p) => [p.threadId, p.parentId]),
+    [
+      ['omt_a', 'om_40'],
+      ['omt_a', 'om_10'],
+      ['omt_b', 'om_30'],
+      [undefined, 'om_20'],
+    ]
+  )
+  await topic('a', 50)
+  assert.deepEqual(reads.at(-1), ['omt_a', start + 40])
+  assert.equal(store.checkpoint(link.id)?.messageId, 'om_20')
+  assert.equal(bridge.errors.size, 0)
+})

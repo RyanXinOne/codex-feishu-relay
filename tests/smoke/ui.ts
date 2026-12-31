@@ -49,6 +49,8 @@ try {
     ])
   }
   await checkModels()
+  assert.match(await page.locator('.diagram').innerText(), /群聊含全部话题/)
+  assert.match(await page.locator('.diagram').innerText(), /指定话题/)
   const toggle = page.getByRole('switch', { name: '常驻独占' })
   assert.equal(await toggle.isChecked(), false)
   assert.equal(await page.locator('.diagram').getByText('已启用', { exact: true }).count(), 3)
@@ -111,6 +113,7 @@ try {
     await steps.waitFor()
     await checkExample('机器人')
     const guide = await page.locator('.guide').innerText()
+    assert.match(guide, /全部话题共用群聊的 Codex 会话和权限/)
     assert.match(guide, /im:resource:upload/)
     assert.match(guide, /MP4 视频和文件上限 30 MB/)
     assert.match(guide, /@机器人 订单接口支持分页吗？/)
@@ -144,11 +147,11 @@ try {
   const botField = page.getByLabel('本机机器人', { exact: true })
   const roomField = page.getByLabel('飞书群', { exact: true })
   await botField.selectOption({ label: '后端助手' })
-  await page.getByText('已加入 2 个群').waitFor()
+  await page.getByText('已加入 3 个群').waitFor()
   assert.equal(await roomField.locator('option[value="oc_new"]').count(), 0)
   joined = true
   await button('刷新群列表').click()
-  await page.getByText('已加入 4 个群').waitFor()
+  await page.getByText('已加入 5 个群').waitFor()
   await button('搜索群聊').click()
   const search = page.getByLabel('搜索群名或群 ID')
   await search.fill('新增群')
@@ -160,7 +163,7 @@ try {
   assert.ok(await button('确认绑定').isDisabled())
   await search.fill('oc_new')
   await botField.selectOption({ label: '前端助手' })
-  await page.getByText('已加入 2 个群').waitFor()
+  await page.getByText('已加入 3 个群').waitFor()
   assert.equal(await roomField.locator('option[value="oc_new"]').count(), 0)
   await botField.selectOption({ label: '后端助手' })
   await roomField.selectOption('oc_new')
@@ -312,6 +315,8 @@ try {
   await page.getByRole('alert').filter({ hasText: '已绑定' }).waitFor()
   assert.ok(await button('确认绑定').isDisabled())
   assert.equal(await discovery.count(), 0)
+  assert.ok(await button('指定话题').isDisabled())
+  assert.match(await page.locator('dialog').innerText(), /包含全部话题/)
   const originalPage = transport.topicPage.bind(transport)
   transport.topicPage = async (_bot, chatId, token) => {
     const index = Number(token || '1')
@@ -325,6 +330,8 @@ try {
     }
     return { items: [row], next: index < 3 ? String(index + 1) : undefined }
   }
+  await roomField.selectOption('oc_qa')
+  assert.ok(await button('普通群聊').isDisabled())
   await button('指定话题').click()
   await page.getByText('找到 4 个', { exact: true }).waitFor()
   assert.ok(await steps.isHidden())
@@ -357,7 +364,7 @@ try {
   await steps.waitFor({ state: 'hidden' })
   await picker.selectOption('omt_contract')
   if (process.argv.includes('--docs')) {
-    await page.setViewportSize({ width: 1440, height: 1200 })
+    await page.setViewportSize({ width: 1440, height: 1320 })
     await page.locator('dialog').screenshot({ path: 'docs/bind-topic.png', animations: 'disabled' })
     await page.setViewportSize({ width: 1440, height: 1000 })
   }
@@ -368,7 +375,7 @@ try {
   await page.locator('.link-card').last().click()
   await page.getByText('omt_contract', { exact: true }).waitFor()
   await close()
-  const topicLink = app.bridge.store.resolve('cli_demo0', 'oc_team', 'omt_contract')!
+  const topicLink = app.bridge.store.resolve('cli_demo0', 'oc_qa', 'omt_contract')!
   assert.equal(topicLink.topicName, '合同字段核对')
   // Unavailable history still permits an @ /relay-id sent to the selected bot in this group.
   transport.topicPage = async () => {
@@ -376,7 +383,7 @@ try {
   }
   await button('新建绑定').click()
   await botField.selectOption({ label: '后端助手' })
-  await roomField.selectOption('oc_team')
+  await roomField.selectOption('oc_qa')
   await button('指定话题').click()
   await page.getByRole('alert').filter({ hasText: '主动识别' }).waitFor()
   await checkExample('后端助手')
@@ -387,7 +394,7 @@ try {
   assert.ok(await button('确认绑定').isDisabled())
   app.bridge.receive(
     bot.appId,
-    envelope(bot, 'ou_member', '/relay-id', 'om_recognized', undefined, 'oc_team', 'omt_recognized')
+    envelope(bot, 'ou_member', '/relay-id', 'om_recognized', undefined, 'oc_qa', 'omt_recognized')
   )
   await button('刷新话题列表').click()
   await picker.selectOption('omt_recognized')
@@ -395,7 +402,7 @@ try {
   assert.ok(await button('确认绑定').isEnabled())
   await button('确认绑定').click()
   await topicDialog.waitFor({ state: 'detached' })
-  const recognized = app.bridge.store.resolve(bot.appId, 'oc_team', 'omt_recognized')
+  const recognized = app.bridge.store.resolve(bot.appId, 'oc_qa', 'omt_recognized')
   assert.ok(recognized)
   app.bridge.change(recognized.id)
   transport.topicPage = originalPage

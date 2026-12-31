@@ -22,6 +22,7 @@ const MAX_IMAGES = 8
 const MAX_ENTRIES = 4096
 type Entry = {
   link: string
+  threadId?: string
   ref: Resource
   info: Attachment
   expires: number
@@ -55,13 +56,13 @@ export class Attachments {
   private folder(e: Entry) {
     return join(this.root, 'item-' + e.info.attachmentId)
   }
-  private key(link: string, r: Resource) {
-    return JSON.stringify([link, r.messageId, r.kind, r.key])
+  private key(link: string, threadId: string | undefined, r: Resource) {
+    return JSON.stringify([link, threadId, r.messageId, r.kind, r.key])
   }
   private remove(e: Entry) {
     e.controller.abort()
     this.entries.delete(e.info.attachmentId)
-    this.bySource.delete(this.key(e.link, e.ref))
+    this.bySource.delete(this.key(e.link, e.threadId, e.ref))
     if (!e.loading) this.discard(e)
   }
   private discard(e: Entry) {
@@ -83,7 +84,7 @@ export class Attachments {
   }
   private register(d: Destination, ref: Resource) {
     const link = d.link.id
-    const key = this.key(link, ref)
+    const key = this.key(link, d.link.threadId, ref)
     const cached = this.entries.get(this.bySource.get(key) ?? '')
     if (cached) {
       cached.expires = Date.now() + TTL
@@ -100,6 +101,7 @@ export class Attachments {
     const e: Entry = {
       ref,
       link,
+      threadId: d.link.threadId,
       info,
       bytes: 0,
       expires: Date.now() + TTL,
@@ -157,6 +159,7 @@ export class Attachments {
     this.expire()
     const e = this.entries.get(id)
     check(e && e.link === d.link.id, '附件引用过期或不属于当前绑定，请重新查询原位置的历史消息')
+    check(e.threadId === d.link.threadId, '附件不属于当前群聊或话题，请传原来信的 messageId')
     e.expires = Date.now() + TTL
     return this.fetch(d, e)
   }

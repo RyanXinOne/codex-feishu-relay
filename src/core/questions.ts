@@ -17,6 +17,7 @@ export type Interaction = {
 }
 type Pending = {
   link: string
+  threadId?: string
   prompt: Prompt
   messageId?: string
   clarifications: Set<string>
@@ -56,7 +57,8 @@ export class Questions {
     prompt: Prompt,
     signal: AbortSignal,
     post: Pending['post'],
-    notify: (text: string) => Promise<void>
+    notify: (text: string) => Promise<void>,
+    threadId?: string
   ) {
     signal.throwIfAborted()
     check(prompt.text.trim() && prompt.text.length <= 3000, '问题过长或为空')
@@ -71,6 +73,7 @@ export class Questions {
     const started = Date.now()
     const entry: Pending = {
       link,
+      threadId,
       prompt,
       post,
       clarifications: new Set(),
@@ -132,7 +135,9 @@ export class Questions {
     // Take a snapshot before waiting for any outstanding send receipts:
     // an event must never resolve a question opened after that event.
     const now = Date.now()
-    const active = Array.from(this.entries).filter((p) => p.link === link && p.expires > now)
+    const active = Array.from(this.entries).filter(
+      (p) => p.link === link && p.threadId === msg.threadId && p.expires > now
+    )
     const quoted = parent && parent !== topicRoot
     const isLive = (p: Pending) => this.entries.has(p) && p.expires > Date.now()
     const review = (entry: Pending) => {

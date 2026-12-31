@@ -74,12 +74,14 @@ export function Modal({
   const [session, setSession] = useState(''),
     [manual, setManual] = useState(false)
   const available = data.bots.flatMap((b) => b.rooms.map((r) => ({ b, r })))
-  const first = available.find(
-    ({ b, r }) => !data.links.some((l) => l.appId === b.appId && l.chatId === r.chatId && !l.threadId)
-  )
+  const first =
+    available.find(({ b, r }) => !data.links.some((l) => l.appId === b.appId && l.chatId === r.chatId)) ??
+    available.find(
+      ({ b, r }) => !data.links.some((l) => l.appId === b.appId && l.chatId === r.chatId && !l.threadId)
+    )
   const [appId, setAppId] = useState(first?.b.appId || data.bots[0].appId)
   const [chatId, setChatId] = useState(first?.r.chatId || '')
-  const [topicMode, setTopicMode] = useState(false)
+  const [preferTopic, setTopicMode] = useState(false)
   const [rooms, setRooms] = useState<RoomChoices>()
   const [roomRevision, reloadRooms] = useState(0)
   const [filter, setFilter] = useState<string>()
@@ -98,9 +100,13 @@ export function Modal({
   const [name, setName] = useState('')
   const address = matches.find((r) => r.chatId === chatId)
   const topics = data.topics.filter((t) => t.appId === appId && t.chatId === chatId)
-  const threadId = topicMode ? pick : undefined
   const conflict = (thread?: string) =>
     data.links.find((l) => l.chatId === chatId && l.appId === appId && l.threadId === thread)
+  const group = address && conflict()
+  const hasTopics =
+    !!address && data.links.some((l) => l.appId === appId && l.chatId === chatId && !!l.threadId)
+  const topicMode = !group && (hasTopics || preferTopic)
+  const threadId = topicMode ? pick : undefined
   const taken = !address || (topicMode && !threadId) ? undefined : conflict(threadId)
   const valid = !taken && (!topicMode || !!pick)
   const topicName = topicMode
@@ -131,6 +137,9 @@ export function Modal({
   }, [d.kind, appId, roomRevision])
   const dialog = useRef<HTMLDialogElement>(null)
   const link = 'id' in d ? data.links.find((l) => l.id === d.id) : undefined
+  const covered =
+    !!link?.threadId &&
+    data.links.some((l) => !l.threadId && l.appId === link.appId && l.chatId === link.chatId)
   const resident = data.deliveryMode === 'resident'
   const [acceptQueued, acknowledge] = useState(false)
   const model = link && modelLabel(link.session)
@@ -409,7 +418,9 @@ export function Modal({
                   ['飞书群', bot(link)?.rooms.find((r) => r.chatId === link.chatId)?.name || link.chatId],
                   [
                     '绑定范围',
-                    link.threadId ? '话题 · ' + (link.topicName || link.threadId) : '普通群聊',
+                    link.threadId
+                      ? '指定话题 · ' + (link.topicName || link.threadId)
+                      : '普通群聊及群内全部话题',
                   ],
                   ['群 ID', link.chatId],
                   ...(link.threadId ? [['话题 ID', link.threadId] as [string, string]] : []),
@@ -507,6 +518,12 @@ export function Modal({
                   {data.errors[link.id]}
                 </div>
               )}
+              {covered && (
+                <div className="hint">
+                  <CircleAlert />
+                  该群已由群聊绑定统一管理，此话题绑定已暂停。解除群聊绑定后才能重新启用。
+                </div>
+              )}
               {data.waiting[link.id] && (
                 <div className="hint">
                   <CircleAlert />
@@ -536,7 +553,7 @@ export function Modal({
                   MCP 配置
                 </button>
                 <button
-                  disabled={working || saved !== access || takeover?.state === 'releasing'}
+                  disabled={working || covered || saved !== access || takeover?.state === 'releasing'}
                   className="primary"
                   onClick={() =>
                     act(
@@ -564,6 +581,7 @@ export function Modal({
                 {addressLabel(link, bot(link))}
                 」的绑定？解除后将中断这条绑定由 Relay 执行的工作并撤销独立 MCP 凭证。
                 {resident ? 'Relay 将释放会话。' : '已入队的消息无法撤回。'}
+                {!link.threadId && '群内全部话题也将停止接收新请求。已暂停的旧话题绑定需要手动启用。'}
               </p>
               <div className="actions">
                 <button onClick={close}>取消</button>
@@ -790,6 +808,7 @@ export function Modal({
                 <button
                   type="button"
                   aria-pressed={!topicMode}
+                  disabled={hasTopics && !group}
                   onClick={() => {
                     setTopicMode(false)
                     setPick('')
@@ -799,11 +818,19 @@ export function Modal({
                   <UsersRound />
                   普通群聊
                 </button>
-                <button type="button" aria-pressed={topicMode} onClick={() => setTopicMode(true)}>
+                <button
+                  type="button"
+                  disabled={!!group}
+                  aria-pressed={topicMode}
+                  onClick={() => setTopicMode(true)}
+                >
                   <MessagesSquare />
                   指定话题
                 </button>
               </div>
+              {topicMode && hasTopics && (
+                <div className="room-help">若要改绑整群，请先解除该机器人在此群的全部话题绑定。</div>
+              )}
               {topicMode && !address && (
                 <div className="room-help">先选择飞书群，即可自动查找群内话题。</div>
               )}
@@ -841,14 +868,14 @@ export function Modal({
               {taken ? (
                 <div className="error" role="alert">
                   {topicMode ? '该话题' : '该机器人的普通群聊'}已绑定「{taken.session.name}」。
-                  {topicMode ? '请选择其他话题。' : '可切换到指定话题。'}
+                  {topicMode ? '请选择其他话题。' : '群聊绑定包含全部话题，解除后才能单独绑定话题。'}
                 </div>
               ) : (
                 <div className="hint binding-hint">
                   <CircleAlert />
                   {topicMode
-                    ? '话题内任何人或机器人 @ 它，都会在此话题收到回复。Codex 也能读取此话题内未 @ 它的消息。'
-                    : '群内任何人或机器人 @ 它，都会在群里收到回复。Codex 也能读取未 @ 它的群聊消息。话题需单独绑定。'}
+                    ? '只响应此话题内的 @，其他话题可绑定不同会话。'
+                    : '群聊和全部话题共用同一会话和权限。任何成员或机器人都能 @ 它发指令，回复留在原群或原话题。Codex 可读取该位置未 @ 它的前文。'}
                 </div>
               )}
               {permissions}
